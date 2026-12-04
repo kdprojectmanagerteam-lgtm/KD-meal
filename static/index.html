@@ -116,6 +116,7 @@ const api = {
   getUniformRoles: () => request('/uniform/roles'),
   createUniformRole: (d) => request('/uniform/roles', { method: 'POST', body: JSON.stringify(d) }),
   deleteUniformRole: (id) => request('/uniform/roles/' + id, { method: 'DELETE' }),
+  getEmpLocation: (empId) => request('/uniform/emp-location?emp_id='+encodeURIComponent(empId)),
 };
 
 // --- Utils ---
@@ -584,6 +585,7 @@ const App = () => {
   useEffect(() => {
     if (!loggedIn || activeZone !== 'uniform' || !empInfo.id) return;
     api.getMyUniformRole(empInfo.id).then(r=>{setUniformRole(r.role||'employee');setUniformLocation(r.location||null);}).catch(()=>{});
+    api.getEmpLocation(empInfo.id).then(r=>{if(r.uniform_location)setUniformForm(prev=>prev.location?prev:{...prev,location:r.uniform_location});}).catch(()=>{});
   }, [loggedIn, activeZone, empInfo.id]);
 
   useEffect(() => {
@@ -1065,7 +1067,7 @@ const App = () => {
     const allProxyToppings = proxyFilter.type==='飲料' ? drinkOptions.filter(o=>o.date===proxyFilter.date&&o.vendor===_proxySubmitVendor).flatMap(o=>o.toppings||[]) : [];
     const proxyTpTotal = proxyDrinkSel.toppings.reduce((s,n)=>{const t=allProxyToppings.find(x=>x.name===n);return s+(t?t.price:0);},0);
     const drinkRemarks = proxyFilter.type==='飲料' ? [proxyDrinkSel.toppings.join('+'),proxyDrinkSel.sweetness,proxyDrinkSel.ice,proxyDrinkSel.remarks].filter(Boolean).join(' / ') : '';
-    const finalRemarks = proxyFilter.type==='飲料' ? drinkRemarks : proxyFilter.type==='晚餐' ? proxyRemarks.trim() : '';
+    const finalRemarks = proxyFilter.type==='飲料' ? drinkRemarks : proxyRemarks.trim();
     const items = Object.values(proxyCart).map(c=>({date:proxyFilter.date,type:proxyFilter.type,item_name:c.name,qty:c.qty,price:c.price+(proxyFilter.type==='飲料'?proxyTpTotal:0),self_paid:selfPaidVal,remarks:finalRemarks}));
     if (!items.length) return alert('請選擇餐點');
     try {
@@ -3614,8 +3616,8 @@ const App = () => {
                     </div>
                   </div>);
                 })()}
-                {Object.keys(proxyCart).length>0 && proxyFilter.type==='晚餐' && (
-                  <div className="mt-2"><input value={proxyRemarks} onChange={e=>setProxyRemarks(e.target.value)} className="w-full p-2 bg-slate-50 rounded-lg text-sm outline-none border border-slate-200 focus:border-yellow-400" placeholder="備註 Note"/></div>
+                {Object.keys(proxyCart).length>0 && proxyFilter.type!=='飲料' && (
+                  <div className="mt-2"><input value={proxyRemarks} onChange={e=>setProxyRemarks(e.target.value)} className="w-full p-3 bg-slate-50 rounded-xl text-[14px] font-bold outline-none border border-slate-200 focus:border-yellow-400" placeholder="備註 Note"/></div>
                 )}
                 {Object.keys(proxyCart).length>0 && (
                   <div className="bg-white p-6 rounded-3xl border shadow-sm flex items-center justify-between">
@@ -3994,10 +3996,11 @@ const App = () => {
                   const empCount = {};
                   adminOrders.filter(o=>!o.company_name).forEach(o=>{
                     const k = o.emp_id;
-                    if(!empCount[k]) empCount[k] = {name:o.emp_name, items:[]};
-                    empCount[k].items.push(o.item_name);
+                    if(!empCount[k]) empCount[k] = {name:o.emp_name, items:[], totalQty:0};
+                    for(let i=0;i<(o.qty||1);i++) empCount[k].items.push(o.item_name);
+                    empCount[k].totalQty += (o.qty||1);
                   });
-                  const duplicates = Object.entries(empCount).filter(([,v])=>v.items.length>=2);
+                  const duplicates = Object.entries(empCount).filter(([,v])=>v.totalQty>=2);
                   if(!duplicates.length) return null;
                   const typeLabel = detailFilter.type==='午餐'?'午餐':'飲料';
                   return (
@@ -4008,7 +4011,7 @@ const App = () => {
                           <div key={id} className="flex items-start gap-2 text-sm">
                             <span className="font-black text-slate-700 shrink-0">{v.name}</span>
                             <span className="text-slate-400 shrink-0">({id})</span>
-                            <span className="text-amber-700">× {v.items.length} 份：{v.items.join('、')}</span>
+                            <span className="text-amber-700">× {v.totalQty} 份：{(()=>{const m=new Map();v.items.forEach(n=>m.set(n,(m.get(n)||0)+1));return [...m.entries()].map(([n,c])=>c>1?n+' ×'+c:n).join('、')})()}</span>
                           </div>
                         ))}
                       </div>
@@ -4040,7 +4043,8 @@ const App = () => {
                                 const catOrders = floorOrders.filter(o=>getCat(o.item_name)===key);
                                 if (!catOrders.length) return null;
                                 const vendor = menuDB.find(m=>m.date===detailFilter.date&&m.type===detailFilter.type&&m.category===key&&!m.sold_out)?.vendor || catOrders[0]?.vendor || '';
-                                const sorted = [...catOrders].sort((a,b)=>{const ma=a.item_name.match(/^\(?(\d+)-(\d+)\)?/);const mb=b.item_name.match(/^\(?(\d+)-(\d+)\)?/);if(ma&&mb){const d=parseInt(ma[1])-parseInt(mb[1]);if(d!==0)return d;return parseInt(ma[2])-parseInt(mb[2]);}return a.item_name.localeCompare(b.item_name);});
+                                const sortedRaw = [...catOrders].sort((a,b)=>{const ma=a.item_name.match(/^\(?(\d+)-(\d+)\)?/);const mb=b.item_name.match(/^\(?(\d+)-(\d+)\)?/);if(ma&&mb){const d=parseInt(ma[1])-parseInt(mb[1]);if(d!==0)return d;return parseInt(ma[2])-parseInt(mb[2]);}return a.item_name.localeCompare(b.item_name);});
+                                const sorted=[];sortedRaw.forEach(o=>{const ex=sorted.find(s=>s.emp_id===o.emp_id&&s.item_name===o.item_name&&s.company_name===o.company_name);if(ex){ex.qty+=o.qty;ex.remarks=[ex.remarks,o.remarks].filter(Boolean).join(', ');}else sorted.push({...o});});
                                 return (
                                   <div key={key}>
                                     <div className={'px-6 py-2 text-white font-black text-sm flex justify-between bg-'+color+'-600'}>

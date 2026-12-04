@@ -107,6 +107,9 @@ try:
             for admin_id in ['TW0283', 'TW0498', '11020035', '11021038']:
                 conn.execute(text("UPDATE employees SET is_admin=1 WHERE account_id=:id"), {"id": admin_id})
             conn.commit()
+        if "work_location" not in emp_columns:
+            conn.execute(text("ALTER TABLE employees ADD COLUMN work_location VARCHAR(20)"))
+            conn.commit()
         menu_columns = [c["name"] for c in inspect(engine).get_columns("menu_items")]
         if "sold_out" not in menu_columns:
             conn.execute(text("ALTER TABLE menu_items ADD COLUMN sold_out INTEGER NOT NULL DEFAULT 0"))
@@ -3504,6 +3507,28 @@ def notify_meeting_dinner(meeting_id: int, body: dict = None, db: Session = Depe
 
 
 # ==================== Uniform APIs ====================
+
+# HR 工作地點 → 制服據點對照
+_HR_LOC_MAP = {
+    "嘉義": "嘉義總部",
+    "A3商辦": "新北A3",
+    "新樹": "新北A3",
+    "新竹": "新竹",
+    "新竹-駐": "新竹",
+    "臺中": "台中",
+    "臺南": "台南",
+    "高雄": "高雄",
+    "上海": "大陸",
+    "北京": "大陸",
+    "无锡": "大陸",
+}
+
+@app.get("/api/uniform/emp-location")
+def get_emp_location(emp_id: str, db: Session = Depends(get_db)):
+    """從 employees.work_location 查詢員工工作地點，回傳制服據點"""
+    emp = db.query(Employee).filter(Employee.account_id == emp_id).first()
+    hr_loc = (emp.work_location or "") if emp else ""
+    return {"hr_location": hr_loc, "uniform_location": _HR_LOC_MAP.get(hr_loc, "")}
 
 @app.post("/api/uniform/apply", response_model=UniformApplicationOut)
 def create_uniform_application(req: UniformApplicationCreate, db: Session = Depends(get_db)):

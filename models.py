@@ -56,6 +56,7 @@ class Employee(Base):
     password_hash = Column(String(255), nullable=True)                         # bcrypt hash, NULL=預設密碼
     must_change_pwd = Column(Integer, nullable=False, default=1)               # 1=強制改密碼
     is_admin = Column(Integer, nullable=False, default=0)                      # 1=有後台管理權限
+    work_location = Column(String(20), nullable=True)                           # HR工作地點（如：嘉義、A3商辦）
 
 
 class DrinkOption(Base):
