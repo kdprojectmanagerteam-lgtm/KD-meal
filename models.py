@@ -273,3 +273,54 @@ class UniformSize(Base):
     chest_width = Column(Float, nullable=True)             # 胸寬 cm
     full_length = Column(Float, nullable=True)             # 全長 cm
     sleeve_length = Column(Float, nullable=True)           # 袖長 cm
+    garment_type = Column(String(20), nullable=False, default='shirt')  # shirt / polo
+
+
+class UniformGarmentSize(Base):
+    """各衣物類型的成衣尺寸對照表（純展示用）"""
+    __tablename__ = "uniform_garment_sizes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    gender = Column(String(10), nullable=False)             # male / female
+    garment_type = Column(String(30), nullable=False)       # shirt_short / shirt_long / polo / uniform_jacket / work_jacket / suit_jacket
+    size_code = Column(String(10), nullable=False)
+    shoulder_width = Column(Float, nullable=True)
+    chest_width = Column(Float, nullable=True)
+    full_length = Column(Float, nullable=True)
+    sleeve_length = Column(Float, nullable=True)
+    long_sleeve_length = Column(Float, nullable=True)       # 制服外套有長短袖袖長
+
+
+class UniformInventoryDetail(Base):
+    """大陸庫存明細 - 按月份+品項+尺寸，含新舊程度"""
+    __tablename__ = "uniform_inventory_detail"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    location = Column(String(50), nullable=False)           # 據點 e.g. "大陸"
+    period = Column(String(7), nullable=False)              # "2026-11"
+    item_type = Column(String(30), nullable=False)          # "男生短袖制服","女生外套","工作裤","夹克","皮带"
+    size = Column(String(10), nullable=False)               # "37号","9号","M号","无尺寸"
+    # 期初庫存
+    opening_new = Column(Integer, nullable=False, default=0)
+    opening_good = Column(Integer, nullable=False, default=0)
+    opening_fair = Column(Integer, nullable=False, default=0)
+    # 本月調入
+    transfer_in_new = Column(Integer, nullable=False, default=0)
+    transfer_in_good = Column(Integer, nullable=False, default=0)
+    transfer_in_fair = Column(Integer, nullable=False, default=0)
+    # 本月調出
+    transfer_out_new = Column(Integer, nullable=False, default=0)
+    transfer_out_good = Column(Integer, nullable=False, default=0)
+    transfer_out_fair = Column(Integer, nullable=False, default=0)
+    # 本月領取
+    issued_new = Column(Integer, nullable=False, default=0)
+    issued_good = Column(Integer, nullable=False, default=0)
+    issued_fair = Column(Integer, nullable=False, default=0)
+    # 本月繳回
+    returned_new = Column(Integer, nullable=False, default=0)
+    returned_good = Column(Integer, nullable=False, default=0)
+    returned_fair = Column(Integer, nullable=False, default=0)
+    # 期末庫存 (自動計算: 期初 + 調入 - 調出 - 領取 + 繳回)
+    closing_new = Column(Integer, nullable=False, default=0)
+    closing_good = Column(Integer, nullable=False, default=0)
+    closing_fair = Column(Integer, nullable=False, default=0)

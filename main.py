@@ -51,7 +51,7 @@ import re
 import openpyxl
 
 from database import Base, engine, get_db
-from models import MenuItem, Order, Employee, Holiday, DrinkOption, ExtraFee, CoffeeItem, CoffeeOrder, DeadlineOverride, VendorNote, TreatNotification, OrderReview, MeetingEvent, MeetingAttendee, UniformApplication, UniformSize, UniformInventory, UniformInventoryLog, UniformRole
+from models import MenuItem, Order, Employee, Holiday, DrinkOption, ExtraFee, CoffeeItem, CoffeeOrder, DeadlineOverride, VendorNote, TreatNotification, OrderReview, MeetingEvent, MeetingAttendee, UniformApplication, UniformSize, UniformGarmentSize, UniformInventory, UniformInventoryLog, UniformRole, UniformInventoryDetail
 from schemas import (
     MenuItemCreate, MenuItemBatchImport, MenuItemOut,
     OrderCreate, OrderOut, OrderUpdate,
@@ -62,6 +62,8 @@ from schemas import (
     UniformApplicationCreate, UniformApplicationOut, UniformApplicationUpdate, UniformSizeOut,
     UniformInventoryOut, UniformInventoryUpdate, UniformInventoryLogOut,
     UniformRoleCreate, UniformRoleOut, ShipRequest,
+    UniformGarmentSizeOut,
+    UniformInventoryDetailOut, UniformInventoryDetailUpdate,
 )
 import bcrypt
 
@@ -188,33 +190,112 @@ try:
     from sqlalchemy.orm import Session as _Sess2
     with _Sess2(engine) as _s:
         if _s.query(UniformSize).count() == 0:
-            # 女版: (size_code, size_label, min_h, max_h, min_w, max_w, shoulder, chest, full_len, sleeve)
-            female_sizes = [
+            # 女版 襯衫: (size_code, size_label, min_h, max_h, min_w, max_w, shoulder, chest, full_len, sleeve)
+            female_shirt_sizes = [
                 ('7','S', 148,158, 40,50, 35,43,58,55),
                 ('9','M', 155,163, 48,58, 36,45,59,55),
                 ('11','L', 160,168, 55,65, 38,49,59,55),
-                ('13','XL', 165,173, 63,75, 41,54,60,56),
-                ('15','2L', 168,178, 72,85, 41,55,60,57),
+                ('13','XL', 165,173, 63,75, 40,50.5,60,59.5),
+                ('15','2L', 168,178, 72,85, 41,54,60,60),
                 ('18','3L', 175,999, 82,999, 47,58,60,60),
             ]
-            male_sizes = [
-                ('37','S', 160,168, 50,60, 38,48,71,61.5),
-                ('38','M', 165,170, 58,65, 39,50,70,61),
-                ('39','M', 168,173, 63,72, 41,53.5,73,61),
-                ('40','L', 170,178, 68,78, 42,54,69.5,63),
-                ('41','XL', 175,183, 75,88, 45,56,79,62),
-                ('42','XL', 178,185, 85,95, 48,57.5,76.5,61.5),
-                ('43','2L', 180,188, 90,105, 48,61,76.5,63),
-                ('44','2L', 185,193, 100,115, 53,64,80,62),
-                ('45','3L', 185,195, 108,125, 53,69,78,61),
-                ('48','3L', 190,999, 120,999, 55,72,80,62),
+            # 男版 襯衫
+            male_shirt_sizes = [
+                ('37','S', 160,168, 50,60, 38,48,75,61.5),
+                ('38','M', 165,170, 58,65, 39,50,77,61),
+                ('39','M', 168,173, 63,72, 41.5,54.5,77,62),
+                ('40','L', 170,178, 68,78, 43,56,78,62),
+                ('41','XL', 175,183, 75,88, 44.5,59,78.5,62),
+                ('42','XL', 178,185, 85,95, 45,59,78.5,63.5),
+                ('43','2L', 180,188, 90,105, 48,61,80,63),
+                ('44','2L', 185,193, 100,115, 52,64,80,62),
+                ('45','3L', 185,999, 108,999, 53,68,85,62),
             ]
-            for code, label, minh, maxh, minw, maxw, sw, cw, fl, sl in female_sizes:
-                _s.add(UniformSize(gender='female', size_code=code, size_label=label, min_height=minh, max_height=maxh, min_weight=minw, max_weight=maxw, shoulder_width=sw, chest_width=cw, full_length=fl, sleeve_length=sl))
-            for code, label, minh, maxh, minw, maxw, sw, cw, fl, sl in male_sizes:
-                _s.add(UniformSize(gender='male', size_code=code, size_label=label, min_height=minh, max_height=maxh, min_weight=minw, max_weight=maxw, shoulder_width=sw, chest_width=cw, full_length=fl, sleeve_length=sl))
+            # 男版 POLO
+            male_polo_sizes = [
+                ('M','M', 165,173, 60,72, 43,48,68,60.5),
+                ('L','L', 170,178, 68,80, 44,49,68,61),
+                ('XL','XL', 175,183, 78,93, 45,50,68,62),
+                ('2L','2L', 180,190, 88,105, 47,51,71,64),
+                ('3L','3L', 185,999, 100,999, 48,55.5,72,66),
+            ]
+            for code, label, minh, maxh, minw, maxw, sw, cw, fl, sl in female_shirt_sizes:
+                _s.add(UniformSize(gender='female', size_code=code, size_label=label, min_height=minh, max_height=maxh, min_weight=minw, max_weight=maxw, shoulder_width=sw, chest_width=cw, full_length=fl, sleeve_length=sl, garment_type='shirt'))
+            for code, label, minh, maxh, minw, maxw, sw, cw, fl, sl in male_shirt_sizes:
+                _s.add(UniformSize(gender='male', size_code=code, size_label=label, min_height=minh, max_height=maxh, min_weight=minw, max_weight=maxw, shoulder_width=sw, chest_width=cw, full_length=fl, sleeve_length=sl, garment_type='shirt'))
+            for code, label, minh, maxh, minw, maxw, sw, cw, fl, sl in male_polo_sizes:
+                _s.add(UniformSize(gender='male', size_code=code, size_label=label, min_height=minh, max_height=maxh, min_weight=minw, max_weight=maxw, shoulder_width=sw, chest_width=cw, full_length=fl, sleeve_length=sl, garment_type='polo'))
             _s.commit()
             logging.info("制服尺寸對照表已更新")
+
+        # 插入各衣物成衣尺寸對照表
+        if _s.query(UniformGarmentSize).count() == 0:
+            garment_data = [
+                # 男生短袖襯衫 Men's Short-Sleeve Dress Shirt
+                ('male','shirt_short','37', 40,48.5,66.5,23.5,None),
+                ('male','shirt_short','38', 40.5,52.5,76,24.5,None),
+                ('male','shirt_short','39', 41.5,54,78,25.5,None),
+                ('male','shirt_short','40', 42,55,78.5,26.5,None),
+                ('male','shirt_short','41', 43,59,79.5,26.5,None),
+                ('male','shirt_short','42', 48,58,78,27,None),
+                ('male','shirt_short','43', 50,59.5,78.5,27.5,None),
+                ('male','shirt_short','44', 51,66,80,28,None),
+                ('male','shirt_short','45', 53,67,81,28.5,None),
+                # 男生長袖襯衫 Men's Long-Sleeve Dress Shirt
+                ('male','shirt_long','37', 38,48,75,61.5,None),
+                ('male','shirt_long','38', 39,50,77,61,None),
+                ('male','shirt_long','39', 41.5,54.5,77,62,None),
+                ('male','shirt_long','40', 43,56,78,62,None),
+                ('male','shirt_long','41', 44.5,59,78.5,62,None),
+                ('male','shirt_long','42', 45,59,78.5,63.5,None),
+                ('male','shirt_long','43', 48,61,80,63,None),
+                ('male','shirt_long','44', 52,64,80,62,None),
+                ('male','shirt_long','45', 53,68,85,62,None),
+                # 男生 POLO 衫 Work Polo Shirt
+                ('male','polo','M', 43,48,68,60.5,None),
+                ('male','polo','L', 44,49,68,61,None),
+                ('male','polo','XL', 45,50,68,62,None),
+                ('male','polo','2L', 47,51,71,64,None),
+                ('male','polo','3L', 48,55.5,72,66,None),
+                # 男生制服外套 Men's Uniform Jacket (有長袖+短袖袖長)
+                ('male','uniform_jacket','L', 44.5,53.3,68.6,17.5,59.7),
+                ('male','uniform_jacket','XL', 45,55.5,70.5,19,61),
+                ('male','uniform_jacket','2L', 48,57.5,73,20,62),
+                ('male','uniform_jacket','3L', 49,60,73.7,20,61),
+                ('male','uniform_jacket','4L', 54.6,63.5,73.7,21.6,61),
+                ('male','uniform_jacket','5L', 55,67,76,23,64),
+                # 男生工作夾克 Men's Work Jacket
+                ('male','work_jacket','5', 44.5,45,62,57,None),
+                ('male','work_jacket','4', 46,44,62.5,59,None),
+                ('male','work_jacket','3', 47,48,65,61,None),
+                ('male','work_jacket','2', 49,51,66,60,None),
+                ('male','work_jacket','1', 50,51,68,61,None),
+                ('male','work_jacket','L1', 52,53,69,59,None),
+                ('male','work_jacket','L2', 53,53.5,69,61,None),
+                # 女生短袖襯衫 Women's Short-Sleeve Dress Shirt
+                ('female','shirt_short','7', 36.5,43.5,57.5,18,None),
+                ('female','shirt_short','9', 37,47.5,59,19,None),
+                ('female','shirt_short','11', 39,51,59,21,None),
+                ('female','shirt_short','13', 39,53,58,21,None),
+                ('female','shirt_short','15', 41.5,55,57.5,20,None),
+                ('female','shirt_short','18', 46,60,61.5,20,None),
+                # 女生長袖襯衫 Women's Long-Sleeve Dress Shirt
+                ('female','shirt_long','7', 35,43,58,55,None),
+                ('female','shirt_long','9', 36,45,59,55,None),
+                ('female','shirt_long','11', 38,49,59,55,None),
+                ('female','shirt_long','13', 40,50.5,60,59.5,None),
+                ('female','shirt_long','15', 41,54,60,60,None),
+                ('female','shirt_long','18', 47,58,60,60,None),
+                # 女生西裝外套 Women's Suit Jacket
+                ('female','suit_jacket','S', 38,42,55,54,None),
+                ('female','suit_jacket','M', 39,47,55,57,None),
+                ('female','suit_jacket','L', 40,48,55.5,57,None),
+                ('female','suit_jacket','XL', 41,52,58,59,None),
+            ]
+            for g, gt, code, sw, cw, fl, sl, lsl in garment_data:
+                _s.add(UniformGarmentSize(gender=g, garment_type=gt, size_code=code, shoulder_width=sw, chest_width=cw, full_length=fl, sleeve_length=sl, long_sleeve_length=lsl))
+            _s.commit()
+            logging.info("各衣物成衣尺寸對照表已更新")
 except Exception as e:
     logging.warning(f"Uniform sizes init skipped: {e}")
 
@@ -3629,7 +3710,12 @@ def delete_uniform_role(role_id: int, db: Session = Depends(get_db)):
 
 @app.get("/api/uniform/sizes", response_model=list[UniformSizeOut])
 def get_uniform_sizes(db: Session = Depends(get_db)):
-    return db.query(UniformSize).order_by(UniformSize.gender, UniformSize.min_height).all()
+    return db.query(UniformSize).order_by(UniformSize.gender, UniformSize.garment_type, UniformSize.min_height).all()
+
+
+@app.get("/api/uniform/garment-sizes", response_model=list[UniformGarmentSizeOut])
+def get_uniform_garment_sizes(db: Session = Depends(get_db)):
+    return db.query(UniformGarmentSize).order_by(UniformGarmentSize.gender, UniformGarmentSize.garment_type, UniformGarmentSize.id).all()
 
 
 @app.put("/api/uniform/applications/{app_id}/ship", response_model=UniformApplicationOut)
@@ -3804,6 +3890,447 @@ def get_purchase_alert(db: Session = Depends(get_db)):
                 "suggested_qty": max(0, round(avg * inv.safety_months - inv.quantity)),
             })
     return sorted(alerts, key=lambda x: x["months_left"])
+
+
+# ==================== Inventory Detail (大陸庫存明細) ====================
+
+# 品項種類定義：item_type -> (Excel A欄, B欄, C欄, 尺寸列表)
+UNIFORM_DETAIL_TYPES = [
+    ("男生短袖制服", "男生短袖", "制服", "短", ["37号","38号","39号","40号","41号","42号","43号","44号","45号"]),
+    ("女生短袖制服", "女生短袖", "制服", "短", ["7号","9号","11号","13号","15号","18号"]),
+    ("男生长袖制服", "男生长袖", "制服", "长", ["37号","38号","39号","40号","41号","42号","43号","44号","45号"]),
+    ("女生长袖制服", "女生长袖", "制服", "长", ["7号","9号","11号","13号","15号","18号"]),
+    ("女生外套", "女生外套", "女生外套", "", ["S号","M号","L号","XL号"]),
+    ("男生外套", "男生外套", "男生外套", "", ["M号","L号","XL号","2L号","3L号"]),
+    ("工作裤", "工作裤", "工作裤", "", ["28号","30号","32号","34号","36号","38号","40号","43号"]),
+    ("夹克", "夹克", "夹克", "", ["L2号","L1号","1号","2号","3号","4号","5号"]),
+    ("皮带", "皮带", "皮带", "", ["无尺寸"]),
+]
+
+# TW 據點品項（嘉義總部）
+UNIFORM_DETAIL_TYPES_TW = [
+    ("男生短袖", "男生短袖", "制服", "短", ["37號","38號","39號","40號","41號","42號","43號","44號","45號","48號","52號"]),
+    ("女生短袖", "女生短袖", "制服", "短", ["7號","9號","11號","13號","15號","18號"]),
+    ("男生長袖", "男生長袖", "制服", "長", ["37號","38號","39號","40號","41號","42號","43號","44號","45號","48號","52號"]),
+    ("女生長袖", "女生長袖", "制服", "長", ["7號","9號","11號","13號","15號","18號"]),
+    ("女生外套", "女生外套", "外套", "", ["S號","M號","L號","XL號"]),
+    ("男生外套", "男生外套", "外套", "", ["M號","L號","XL號","2L號","3L號"]),
+    ("夾克", "夾克", "夾克", "", ["L2號","L1號","1號","2號","3號","4號","5號"]),
+    ("工作褲", "工作褲", "工作褲", "", ["不分號"]),
+    ("POLO衫-藍(短袖)", "POLO衫-藍(短袖)", "POLO衫", "短", ["L號","XL號","2XL號","3XL號","4XL號","5XL號"]),
+    ("POLO衫-藍(長袖)", "POLO衫-藍(長袖)", "POLO衫", "長", ["L號","XL號","2XL號","3XL號","4XL號","5XL號"]),
+    ("POLO衫-黑(短袖)", "POLO衫-黑(短袖)", "POLO衫", "短", ["S號","M號","L號","XL號","2XL號","3XL號"]),
+]
+
+def _get_types_for_location(location):
+    """根據據點取得品項定義"""
+    if location in ('嘉義總部', '新北A3', '新竹', '台中', '台南', '高雄'):
+        return UNIFORM_DETAIL_TYPES_TW
+    return UNIFORM_DETAIL_TYPES
+
+# 合計分組
+UNIFORM_DETAIL_SUMMARY_GROUPS = [
+    ("制服合计", ["男生短袖制服","女生短袖制服","男生长袖制服","女生长袖制服"]),
+    ("外套合计", ["女生外套","男生外套"]),
+    ("工作裤合计", ["工作裤"]),
+    ("夹克合计", ["夹克"]),
+    ("皮带合计", ["皮带"]),
+]
+
+
+def _recalc_closing(row):
+    """重算期末庫存"""
+    def v(x): return x if x is not None else 0
+    row.closing_new = v(row.opening_new) + v(row.transfer_in_new) - v(row.transfer_out_new) - v(row.issued_new) + v(row.returned_new)
+    row.closing_good = v(row.opening_good) + v(row.transfer_in_good) - v(row.transfer_out_good) - v(row.issued_good) + v(row.returned_good)
+    row.closing_fair = v(row.opening_fair) + v(row.transfer_in_fair) - v(row.transfer_out_fair) - v(row.issued_fair) + v(row.returned_fair)
+
+
+@app.get("/api/uniform/inv-detail", response_model=list[UniformInventoryDetailOut])
+def get_inv_detail(location: str, period: str, db: Session = Depends(get_db)):
+    """查詢庫存明細"""
+    rows = db.query(UniformInventoryDetail).filter(
+        UniformInventoryDetail.location == location,
+        UniformInventoryDetail.period == period,
+    ).all()
+    # 按品項種類定義順序排序
+    loc_types = _get_types_for_location(location)
+    type_order = {t[0]: i for i, t in enumerate(loc_types)}
+    size_order = {}
+    for t in loc_types:
+        for j, s in enumerate(t[4]):
+            size_order[(t[0], s)] = j
+    rows.sort(key=lambda r: (type_order.get(r.item_type, 999), size_order.get((r.item_type, r.size), 999)))
+    return rows
+
+
+@app.get("/api/uniform/inv-detail/periods")
+def get_inv_detail_periods(location: str, db: Session = Depends(get_db)):
+    """取得該據點所有月份"""
+    rows = db.query(UniformInventoryDetail.period).filter(
+        UniformInventoryDetail.location == location,
+    ).distinct().all()
+    periods = sorted(set(r[0] for r in rows), reverse=True)
+    return periods
+
+
+@app.post("/api/uniform/inv-detail/init-period")
+def init_inv_detail_period(location: str, period: str, db: Session = Depends(get_db)):
+    """建立新月份 (上月期末→本月期初)，若已存在則跳過"""
+    existing = db.query(UniformInventoryDetail).filter(
+        UniformInventoryDetail.location == location,
+        UniformInventoryDetail.period == period,
+    ).first()
+    if existing:
+        return {"message": f"{period} 資料已存在", "created": 0}
+
+    # 找上個月
+    y, m = int(period[:4]), int(period[5:7])
+    if m == 1:
+        prev_period = f"{y-1}-12"
+    else:
+        prev_period = f"{y}-{m-1:02d}"
+
+    prev_rows = db.query(UniformInventoryDetail).filter(
+        UniformInventoryDetail.location == location,
+        UniformInventoryDetail.period == prev_period,
+    ).all()
+    prev_map = {(r.item_type, r.size): r for r in prev_rows}
+
+    created = 0
+    for item_type, _, _, _, sizes in _get_types_for_location(location):
+        for size in sizes:
+            prev = prev_map.get((item_type, size))
+            row = UniformInventoryDetail(
+                location=location, period=period, item_type=item_type, size=size,
+                opening_new=prev.closing_new if prev else 0,
+                opening_good=prev.closing_good if prev else 0,
+                opening_fair=prev.closing_fair if prev else 0,
+                transfer_in_new=0, transfer_in_good=0, transfer_in_fair=0,
+                transfer_out_new=0, transfer_out_good=0, transfer_out_fair=0,
+                issued_new=0, issued_good=0, issued_fair=0,
+                returned_new=0, returned_good=0, returned_fair=0,
+                closing_new=0, closing_good=0, closing_fair=0,
+            )
+            _recalc_closing(row)
+            db.add(row)
+            created += 1
+    db.commit()
+    return {"message": f"已建立 {period} 共 {created} 筆", "created": created}
+
+
+@app.get("/api/uniform/inv-detail/types")
+def get_inv_detail_types(location: str = "大陸"):
+    """回傳品項種類定義（依據點）"""
+    types = _get_types_for_location(location)
+    return [
+        {"item_type": t[0], "col_a": t[1], "col_b": t[2], "col_c": t[3], "sizes": t[4]}
+        for t in types
+    ]
+
+
+@app.put("/api/uniform/inv-detail/{row_id}", response_model=UniformInventoryDetailOut)
+def update_inv_detail(row_id: int, data: UniformInventoryDetailUpdate, db: Session = Depends(get_db)):
+    """更新單筆進出數量，自動重算期末"""
+    row = db.query(UniformInventoryDetail).filter(UniformInventoryDetail.id == row_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="紀錄不存在")
+    for field in ['transfer_in_new','transfer_in_good','transfer_in_fair',
+                  'transfer_out_new','transfer_out_good','transfer_out_fair',
+                  'issued_new','issued_good','issued_fair',
+                  'returned_new','returned_good','returned_fair']:
+        val = getattr(data, field, None)
+        if val is not None:
+            setattr(row, field, val)
+    _recalc_closing(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@app.post("/api/uniform/inv-detail/upsert")
+def upsert_inv_detail(items: list[dict], db: Session = Depends(get_db)):
+    """批次 upsert（按 location+period+item_type+size 比對）"""
+    created = 0
+    updated = 0
+    for item in items:
+        loc = item.get("location")
+        period = item.get("period")
+        it = item.get("item_type")
+        sz = item.get("size")
+        if not all([loc, period, it, sz]):
+            continue
+        row = db.query(UniformInventoryDetail).filter(
+            UniformInventoryDetail.location == loc,
+            UniformInventoryDetail.period == period,
+            UniformInventoryDetail.item_type == it,
+            UniformInventoryDetail.size == sz,
+        ).first()
+        all_fields = ['opening_new','opening_good','opening_fair',
+                      'transfer_in_new','transfer_in_good','transfer_in_fair',
+                      'transfer_out_new','transfer_out_good','transfer_out_fair',
+                      'issued_new','issued_good','issued_fair',
+                      'returned_new','returned_good','returned_fair',
+                      'closing_new','closing_good','closing_fair']
+        if row:
+            for field in all_fields:
+                if field in item:
+                    setattr(row, field, item[field])
+            _recalc_closing(row)
+            updated += 1
+        else:
+            obj = UniformInventoryDetail(location=loc, period=period, item_type=it, size=sz)
+            for field in all_fields:
+                setattr(obj, field, item.get(field, 0))
+            _recalc_closing(obj)
+            db.add(obj)
+            created += 1
+    db.commit()
+    return {"created": created, "updated": updated}
+
+
+@app.put("/api/uniform/inv-detail/batch")
+def batch_update_inv_detail(items: list[dict], db: Session = Depends(get_db)):
+    """批次更新（匯入用）"""
+    updated = 0
+    for item in items:
+        row_id = item.get("id")
+        if not row_id:
+            continue
+        row = db.query(UniformInventoryDetail).filter(UniformInventoryDetail.id == row_id).first()
+        if not row:
+            continue
+        for field in ['transfer_in_new','transfer_in_good','transfer_in_fair',
+                      'transfer_out_new','transfer_out_good','transfer_out_fair',
+                      'issued_new','issued_good','issued_fair',
+                      'returned_new','returned_good','returned_fair']:
+            if field in item:
+                setattr(row, field, item[field])
+        _recalc_closing(row)
+        updated += 1
+    db.commit()
+    return {"updated": updated}
+
+
+@app.get("/api/uniform/inv-detail/export")
+def export_inv_detail(location: str, period: str, db: Session = Depends(get_db)):
+    """匯出 Excel（與大陸庫存原檔格式一致）"""
+    import openpyxl
+    from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
+    from openpyxl.utils import get_column_letter
+    from fastapi.responses import StreamingResponse
+    from urllib.parse import quote
+
+    rows = db.query(UniformInventoryDetail).filter(
+        UniformInventoryDetail.location == location,
+        UniformInventoryDetail.period == period,
+    ).all()
+    row_map = {(r.item_type, r.size): r for r in rows}
+
+    y, m = int(period[:4]), int(period[5:7])
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = period.replace("-", ".")
+
+    thin = Side(style='thin')
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    bold_font = Font(bold=True)
+    center = Alignment(horizontal='center', vertical='center')
+    header_fill = PatternFill(start_color='D9E1F2', end_color='D9E1F2', fill_type='solid')
+
+    # Row 1: 標題
+    ws.merge_cells('A1:W1')
+    ws['A1'] = f"{y}年{m}月{location}库存明细表"
+    ws['A1'].font = Font(bold=True, size=14)
+    ws['A1'].alignment = center
+
+    # Row 2: 截止日
+    ws.merge_cells('T2:W2')
+    ws['T2'] = f"截止日：{y}年{m}月"
+    ws['T2'].alignment = Alignment(horizontal='right')
+
+    # Row 4-5: 表頭
+    headers_main = [
+        ('A', 'D', ''), ('E', 'G', '期初库存'), ('H', 'J', '本月调入'),
+        ('K', 'M', '本月调出'), ('N', 'P', '本月领取'), ('Q', 'S', '本月缴回'),
+        ('T', 'V', '期末库存'),
+    ]
+    sub_headers = ['全新', '8/9成新', '半新']
+    ws['A4'] = '种类'; ws.merge_cells('A4:A5')
+    ws['B4'] = ''; ws.merge_cells('B4:B5')
+    ws['C4'] = ''; ws.merge_cells('C4:C5')
+    ws['D4'] = '尺寸'; ws.merge_cells('D4:D5')
+    ws['W4'] = '合计'; ws.merge_cells('W4:W5')
+
+    for start, end, label in headers_main:
+        if label:
+            ws.merge_cells(f'{start}4:{end}4')
+            ws[f'{start}4'] = label
+            ws[f'{start}4'].font = bold_font
+            ws[f'{start}4'].alignment = center
+            col_idx = ord(start) - ord('A')
+            for k, sub in enumerate(sub_headers):
+                c = get_column_letter(col_idx + k + 1)
+                ws[f'{c}5'] = sub
+                ws[f'{c}5'].alignment = center
+
+    # 套用表頭樣式
+    for row_num in [4, 5]:
+        for col_num in range(1, 24):
+            cell = ws.cell(row=row_num, column=col_num)
+            cell.font = bold_font
+            cell.alignment = center
+            cell.fill = header_fill
+            cell.border = border
+
+    # 設定欄寬
+    ws.column_dimensions['A'].width = 12
+    ws.column_dimensions['B'].width = 10
+    ws.column_dimensions['C'].width = 5
+    ws.column_dimensions['D'].width = 8
+    for col in range(5, 24):
+        ws.column_dimensions[get_column_letter(col)].width = 8
+
+    # 資料行
+    data_row = 6
+    for item_type, col_a, col_b, col_c, sizes in _get_types_for_location(location):
+        for size in sizes:
+            r = row_map.get((item_type, size))
+            ws.cell(row=data_row, column=1, value=col_a)
+            ws.cell(row=data_row, column=2, value=col_b)
+            ws.cell(row=data_row, column=3, value=col_c if col_c else None)
+            ws.cell(row=data_row, column=4, value=size)
+            if r:
+                vals = [
+                    r.opening_new, r.opening_good, r.opening_fair,
+                    r.transfer_in_new, r.transfer_in_good, r.transfer_in_fair,
+                    r.transfer_out_new, r.transfer_out_good, r.transfer_out_fair,
+                    r.issued_new, r.issued_good, r.issued_fair,
+                    r.returned_new, r.returned_good, r.returned_fair,
+                    r.closing_new, r.closing_good, r.closing_fair,
+                ]
+                total = r.closing_new + r.closing_good + r.closing_fair
+            else:
+                vals = [0] * 18
+                total = 0
+            for k, v in enumerate(vals):
+                ws.cell(row=data_row, column=5+k, value=v)
+            ws.cell(row=data_row, column=23, value=total)
+            # 框線
+            for col in range(1, 24):
+                ws.cell(row=data_row, column=col).border = border
+                if col >= 5:
+                    ws.cell(row=data_row, column=col).alignment = center
+            data_row += 1
+
+    # 合計行
+    for group_label, group_types in UNIFORM_DETAIL_SUMMARY_GROUPS:
+        ws.cell(row=data_row, column=1, value=group_label)
+        ws.cell(row=data_row, column=1).font = bold_font
+        totals = [0] * 18
+        grand_total = 0
+        for r in rows:
+            if r.item_type in group_types:
+                vals = [
+                    r.opening_new, r.opening_good, r.opening_fair,
+                    r.transfer_in_new, r.transfer_in_good, r.transfer_in_fair,
+                    r.transfer_out_new, r.transfer_out_good, r.transfer_out_fair,
+                    r.issued_new, r.issued_good, r.issued_fair,
+                    r.returned_new, r.returned_good, r.returned_fair,
+                    r.closing_new, r.closing_good, r.closing_fair,
+                ]
+                for k in range(18):
+                    totals[k] += vals[k]
+                grand_total += r.closing_new + r.closing_good + r.closing_fair
+        for k, v in enumerate(totals):
+            ws.cell(row=data_row, column=5+k, value=v)
+        ws.cell(row=data_row, column=23, value=grand_total)
+        for col in range(1, 24):
+            ws.cell(row=data_row, column=col).border = border
+            ws.cell(row=data_row, column=col).font = bold_font
+            if col >= 5:
+                ws.cell(row=data_row, column=col).alignment = center
+        data_row += 1
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    fname = f"{location}库存明细_{period}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"},
+    )
+
+
+@app.post("/api/uniform/inv-detail/import")
+async def import_inv_detail(location: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """匯入 Excel（大陸庫存格式）"""
+    import openpyxl
+    import re
+
+    content = await file.read()
+    wb = openpyxl.load_workbook(BytesIO(content), data_only=True)
+    ws = wb.active
+
+    # 從標題抓年月
+    title = ws['A1'].value or ''
+    match = re.search(r'(\d{4})年(\d{1,2})月', title)
+    if not match:
+        raise HTTPException(status_code=400, detail="無法從標題解析年月")
+    period = f"{match.group(1)}-{int(match.group(2)):02d}"
+
+    # 建立 item_type 反查表: (A欄值, 尺寸) -> item_type
+    type_lookup = {}
+    for item_type, col_a, _, _, sizes in UNIFORM_DETAIL_TYPES:
+        for s in sizes:
+            type_lookup[(col_a, s)] = item_type
+
+    imported = 0
+    warnings = []
+    for row in ws.iter_rows(min_row=6, max_row=ws.max_row):
+        a_val = row[0].value  # A欄 种类
+        d_val = row[3].value  # D欄 尺寸
+        if not a_val or not d_val or '合计' in str(a_val):
+            continue
+        d_val = str(d_val).strip()
+        item_type = type_lookup.get((str(a_val).strip(), d_val))
+        if not item_type:
+            warnings.append(f"未知品項: {a_val} / {d_val}")
+            continue
+
+        def iv(cell):
+            v = cell.value
+            return int(v) if v is not None else 0
+
+        vals = {
+            'opening_new': iv(row[4]), 'opening_good': iv(row[5]), 'opening_fair': iv(row[6]),
+            'transfer_in_new': iv(row[7]), 'transfer_in_good': iv(row[8]), 'transfer_in_fair': iv(row[9]),
+            'transfer_out_new': iv(row[10]), 'transfer_out_good': iv(row[11]), 'transfer_out_fair': iv(row[12]),
+            'issued_new': iv(row[13]), 'issued_good': iv(row[14]), 'issued_fair': iv(row[15]),
+            'returned_new': iv(row[16]), 'returned_good': iv(row[17]), 'returned_fair': iv(row[18]),
+            'closing_new': iv(row[19]), 'closing_good': iv(row[20]), 'closing_fair': iv(row[21]),
+        }
+
+        existing = db.query(UniformInventoryDetail).filter(
+            UniformInventoryDetail.location == location,
+            UniformInventoryDetail.period == period,
+            UniformInventoryDetail.item_type == item_type,
+            UniformInventoryDetail.size == d_val,
+        ).first()
+
+        if existing:
+            for k, v in vals.items():
+                setattr(existing, k, v)
+            _recalc_closing(existing)
+        else:
+            obj = UniformInventoryDetail(location=location, period=period, item_type=item_type, size=d_val, **vals)
+            _recalc_closing(obj)
+            db.add(obj)
+        imported += 1
+
+    db.commit()
+    return {"imported": imported, "period": period, "warnings": warnings}
 
 
 # ==================== Static Files ====================

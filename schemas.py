@@ -296,5 +296,63 @@ class UniformSizeOut(BaseModel):
     chest_width: float | None = None
     full_length: float | None = None
     sleeve_length: float | None = None
+    garment_type: str = 'shirt'
 
     model_config = {"from_attributes": True, "serialize_default": True}
+
+
+class UniformGarmentSizeOut(BaseModel):
+    id: int
+    gender: str
+    garment_type: str
+    size_code: str
+    shoulder_width: float | None = None
+    chest_width: float | None = None
+    full_length: float | None = None
+    sleeve_length: float | None = None
+    long_sleeve_length: float | None = None
+
+    model_config = {"from_attributes": True, "serialize_default": True}
+
+
+class UniformInventoryDetailOut(BaseModel):
+    id: int
+    location: str
+    period: str
+    item_type: str
+    size: str
+    opening_new: int = 0
+    opening_good: int = 0
+    opening_fair: int = 0
+    transfer_in_new: int = 0
+    transfer_in_good: int = 0
+    transfer_in_fair: int = 0
+    transfer_out_new: int = 0
+    transfer_out_good: int = 0
+    transfer_out_fair: int = 0
+    issued_new: int = 0
+    issued_good: int = 0
+    issued_fair: int = 0
+    returned_new: int = 0
+    returned_good: int = 0
+    returned_fair: int = 0
+    closing_new: int = 0
+    closing_good: int = 0
+    closing_fair: int = 0
+
+    model_config = {"from_attributes": True, "serialize_default": True}
+
+
+class UniformInventoryDetailUpdate(BaseModel):
+    transfer_in_new: int | None = None
+    transfer_in_good: int | None = None
+    transfer_in_fair: int | None = None
+    transfer_out_new: int | None = None
+    transfer_out_good: int | None = None
+    transfer_out_fair: int | None = None
+    issued_new: int | None = None
+    issued_good: int | None = None
+    issued_fair: int | None = None
+    returned_new: int | None = None
+    returned_good: int | None = None
+    returned_fair: int | None = None

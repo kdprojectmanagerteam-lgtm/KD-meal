@@ -106,6 +106,7 @@ const api = {
   updateUniformApp: (id, d) => request('/uniform/applications/' + id, { method: 'PUT', body: JSON.stringify(d) }),
   receiveUniform: (id) => request('/uniform/applications/' + id + '/receive', { method: 'PUT' }),
   getUniformSizes: () => request('/uniform/sizes'),
+  getUniformGarmentSizes: () => request('/uniform/garment-sizes'),
   getUniformInventory: (p={}) => { const qs=new URLSearchParams(Object.entries(p).filter(([,v])=>v!=null&&v!=='')).toString(); return request('/uniform/inventory'+(qs?'?'+qs:'')); },
   adjustInventory: (id, qty, reason, operator) => request('/uniform/inventory/'+id+'/adjust?change_qty='+qty+'&reason='+encodeURIComponent(reason)+'&operator='+encodeURIComponent(operator), { method: 'POST' }),
   createInventory: (loc, type, size, qty) => request('/uniform/inventory?location='+encodeURIComponent(loc)+'&item_type='+type+'&size='+size+'&quantity='+qty, { method: 'POST' }),
@@ -117,6 +118,12 @@ const api = {
   createUniformRole: (d) => request('/uniform/roles', { method: 'POST', body: JSON.stringify(d) }),
   deleteUniformRole: (id) => request('/uniform/roles/' + id, { method: 'DELETE' }),
   getEmpLocation: (empId) => request('/uniform/emp-location?emp_id='+encodeURIComponent(empId)),
+  // 庫存明細 (大陸)
+  getInvDetail: (loc, period) => request('/uniform/inv-detail?location='+encodeURIComponent(loc)+'&period='+period),
+  getInvDetailPeriods: (loc) => request('/uniform/inv-detail/periods?location='+encodeURIComponent(loc)),
+  initInvDetailPeriod: (loc, period) => request('/uniform/inv-detail/init-period?location='+encodeURIComponent(loc)+'&period='+period, { method: 'POST' }),
+  updateInvDetail: (id, d) => request('/uniform/inv-detail/'+id, { method: 'PUT', body: JSON.stringify(d) }),
+  getInvDetailTypes: (loc) => request('/uniform/inv-detail/types?location='+encodeURIComponent(loc||'大陸')),
 };
 
 // --- Utils ---
@@ -164,6 +171,7 @@ const App = () => {
   const [uniformForm, setUniformForm] = useState({location:'',height:'',weight:'',chest:'',shoulder:'',gender:'male',recommendedSize:'',selectedSize:'',uniformType:'',longSleeveQty:0,shortSleeveQty:0,outerwearSize:''});
   const [uniformApps, setUniformApps] = useState([]);
   const [uniformSizes, setUniformSizes] = useState([]);
+  const [uniformGarmentSizes, setUniformGarmentSizes] = useState([]);
   const [uniformSubmitting, setUniformSubmitting] = useState(false);
   const [uniformAdminTab, setUniformAdminTab] = useState('applications');
   const [uniformAllApps, setUniformAllApps] = useState([]);
@@ -171,6 +179,7 @@ const App = () => {
   const [uniformInvLogs, setUniformInvLogs] = useState([]);
   const [uniformInvLogId, setUniformInvLogId] = useState(null);
   const [uniformShowAddInv, setUniformShowAddInv] = useState(false);
+  const [uniformInvLoc, setUniformInvLoc] = useState('');
   const [uniformAddInv, setUniformAddInv] = useState({location:'',item_type:'shirt_long',size:'M',quantity:0});
   const [uniformAlerts, setUniformAlerts] = useState([]);
   const [uniformRole, setUniformRole] = useState('employee');  // employee/hr/local_admin/warehouse/super_admin
@@ -183,6 +192,12 @@ const App = () => {
   const [uniformNewLoc, setUniformNewLoc] = useState('');
   const [uniformEditRole, setUniformEditRole] = useState(null); // {id, role, location}
   const [uniformAdminSearch, setUniformAdminSearch] = useState('');
+  const [invDetailData, setInvDetailData] = useState([]);
+  const [invDetailPeriod, setInvDetailPeriod] = useState('');
+  const [invDetailPeriods, setInvDetailPeriods] = useState([]);
+  const [invDetailTypes, setInvDetailTypes] = useState([]);
+  const [invDetailLoc, setInvDetailLoc] = useState('嘉義總部');
+  const [invDetailEditing, setInvDetailEditing] = useState({});
   const [activeTab, setActiveTab] = useState(()=>sessionStorage.getItem('_tab')||'order');
   const [adminSubTab, setAdminSubTab] = useState(()=>sessionStorage.getItem('_subTab')||'batchImport');
   const [sysSettingsTab, setSysSettingsTab] = useState('access');
@@ -592,6 +607,7 @@ const App = () => {
     if (!loggedIn || activeZone !== 'uniform') return;
     api.getUniformApps({ emp_id: empInfo.id }).then(setUniformApps).catch(()=>{});
     api.getUniformSizes().then(setUniformSizes).catch(()=>{});
+    api.getUniformGarmentSizes().then(setUniformGarmentSizes).catch(()=>{});
   }, [loggedIn, activeZone, uniformTab]);
 
   // 制服後台 - 載入資料
@@ -602,7 +618,21 @@ const App = () => {
     if (['inventory','overview','shipping','shortage'].includes(uniformAdminTab)) api.getUniformInventory({location:locFilter,include_hq:locFilter?'true':''}).then(setUniformInventory).catch(()=>{});
     if (uniformAdminTab === 'alerts') api.getPurchaseAlert().then(setUniformAlerts).catch(()=>{});
     if (uniformAdminTab === 'permissions') api.getUniformRoles().then(setUniformAllRoles).catch(()=>{});
-  }, [loggedIn, activeZone, uniformTab, uniformAdminTab, uniformRole, uniformLocation]);
+    if (uniformAdminTab === 'inv-detail') {
+      api.getInvDetailPeriods(invDetailLoc).then(ps => {
+        setInvDetailPeriods(ps);
+        if (!invDetailPeriod && ps.length > 0) setInvDetailPeriod(ps[0]);
+      }).catch(()=>{});
+      api.getInvDetailTypes(invDetailLoc).then(setInvDetailTypes).catch(()=>{});
+    }
+  }, [loggedIn, activeZone, uniformTab, uniformAdminTab, uniformRole, uniformLocation, invDetailLoc]);
+
+  // 庫存明細資料載入
+  useEffect(() => {
+    if (invDetailPeriod && invDetailLoc) {
+      api.getInvDetail(invDetailLoc, invDetailPeriod).then(setInvDetailData).catch(()=>{});
+    }
+  }, [invDetailPeriod, invDetailLoc]);
 
   // 會議訂餐檢查 - 載入會議列表
   useEffect(() => {
@@ -5448,11 +5478,18 @@ const App = () => {
         const locations = ['嘉義總部','新北A3','新竹','台中','台南','高雄','大陸'];
         const uf = uniformForm;
         const setUf = (k,v) => setUniformForm(prev=>({...prev,[k]:v}));
-        const genderSizes = uniformSizes.filter(s=>s.gender===uf.gender);
-        const outerwearSizeLabels = [...new Set(genderSizes.map(s=>s.size_label))].filter(s=>['M','L','XL','2L','3L'].includes(s));
-        const getRecommendedSize = (gender, h, w) => {
-          const all = uniformSizes.filter(s=>s.gender===gender);
-          if (!all.length) return {code:'',label:'M'};
+        const curGarmentType = uf.uniformType === 'B_polo' ? 'polo' : 'shirt';
+        const genderSizes = uniformSizes.filter(s => s.gender === (curGarmentType==='polo'?'male':uf.gender) && s.garment_type === curGarmentType);
+        const outerwearSizeLabels = uf.uniformType === 'B_polo'
+          ? ['5','4','3','2','1','L1','L2']
+          : uf.gender === 'female'
+            ? ['S','M','L','XL']
+            : ['L','XL','2L','3L','4L','5L'];
+        const getRecommendedSize = (gender, h, w, gType) => {
+          const gt = gType || curGarmentType;
+          const g = gt === 'polo' ? 'male' : gender;
+          const all = uniformSizes.filter(s=>s.gender===g && s.garment_type===gt);
+          if (!all.length) return {code:'',label:''};
           const exact = all.filter(s=>h>=s.min_height && h<s.max_height && w>=s.min_weight && w<s.max_weight);
           if (exact.length) return {code:exact[0].size_code, label:exact[0].size_label};
           let best = all[0], bestScore = Infinity;
@@ -5535,9 +5572,23 @@ const App = () => {
           {/* 申請制服 - 一頁式 */}
           {uniformTab==='apply' && (
             <div className="space-y-4">
+              {/* 步驟指示器 */}
+              {(()=>{
+                const steps = [{n:1,label:'基本資料',done:!!uf.location&&!!uf.height&&!!uf.weight},{n:2,label:'選擇套裝',done:!!uf.uniformType},{n:3,label:'襯衫/POLO',done:!!uf.selectedSize&&(uf.longSleeveQty+uf.shortSleeveQty)>0},{n:4,label:'外套',done:!!uf.outerwearSize}];
+                return <div className="flex items-center justify-between px-2">
+                  {steps.map((st,i)=><React.Fragment key={st.n}>
+                    <div className="flex flex-col items-center gap-1">
+                      <div className={'w-8 h-8 rounded-full flex items-center justify-center text-xs font-black '+(st.done?'bg-green-500 text-white':'bg-slate-200 text-slate-400')}>{st.done?'✓':st.n}</div>
+                      <span className="text-[10px] font-bold text-slate-400">{st.label}</span>
+                    </div>
+                    {i<steps.length-1 && <div className={'flex-1 h-0.5 mx-1 rounded '+(st.done?'bg-green-300':'bg-slate-200')}/>}
+                  </React.Fragment>)}
+                </div>;
+              })()}
+
               {/* 基本資料 */}
               <div className="bg-white rounded-3xl border shadow-sm p-6 space-y-4">
-                <h3 className="font-black text-lg text-slate-700">基本資料 Basic Info</h3>
+                <h3 className="font-black text-lg text-slate-700">① 基本資料 Basic Info</h3>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1"><label className="text-sm font-black text-slate-400">工號 Employee ID</label><div className="p-3 bg-slate-100 rounded-xl text-sm font-bold text-slate-700">{empInfo.id}</div></div>
                   <div className="space-y-1"><label className="text-sm font-black text-slate-400">姓名 Name</label><div className="p-3 bg-slate-100 rounded-xl text-sm font-bold text-slate-700">{empInfo.name}</div></div>
@@ -5548,20 +5599,15 @@ const App = () => {
                     {locations.map(l=><option key={l} value={l}>{l}</option>)}
                   </select>
                 </div>
-              </div>
-
-              {/* 身型資料 */}
-              <div className="bg-white rounded-3xl border shadow-sm p-6 space-y-4">
-                <h3 className="font-black text-lg text-slate-700">身型資料 Body Measurements</h3>
                 <div className="space-y-1"><label className="text-sm font-black text-slate-700">性別 Gender<span className="text-red-500">*</span></label>
                   <div className="flex gap-2">
-                    <button onClick={()=>setUf('gender','male')} className={'flex-1 py-2.5 rounded-xl text-sm font-black transition-all '+(uf.gender==='male'?'bg-blue-600 text-white shadow':'bg-slate-100 text-slate-400')}>男 Male</button>
-                    <button onClick={()=>setUf('gender','female')} className={'flex-1 py-2.5 rounded-xl text-sm font-black transition-all '+(uf.gender==='female'?'bg-pink-500 text-white shadow':'bg-slate-100 text-slate-400')}>女 Female</button>
+                    <button onClick={()=>setUniformForm(p=>({...p,gender:'male',recommendedSize:'',selectedSize:'',outerwearSize:''}))} className={'flex-1 py-2.5 rounded-xl text-sm font-black transition-all '+(uf.gender==='male'?'bg-blue-600 text-white shadow':'bg-slate-100 text-slate-400')}>男 Male</button>
+                    <button onClick={()=>setUniformForm(p=>({...p,gender:'female',uniformType:p.uniformType==='B_polo'?'':p.uniformType,recommendedSize:'',selectedSize:'',outerwearSize:''}))} className={'flex-1 py-2.5 rounded-xl text-sm font-black transition-all '+(uf.gender==='female'?'bg-pink-500 text-white shadow':'bg-slate-100 text-slate-400')}>女 Female</button>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1"><label className="text-sm font-black text-slate-700">身高 Height (cm)<span className="text-red-500">*</span></label><input type="number" value={uf.height} onChange={e=>{const v=e.target.value;if(v&&uf.weight){const rec=getRecommendedSize(uf.gender,parseFloat(v),parseFloat(uf.weight));setUniformForm(p=>({...p,height:v,recommendedSize:rec.code+'('+rec.label+')',selectedSize:rec.code,outerwearSize:rec.label}));}else setUf('height',v);}} className="w-full p-3 bg-slate-50 rounded-xl text-sm font-bold outline-none" min="140" max="220"/></div>
-                  <div className="space-y-1"><label className="text-sm font-black text-slate-700">體重 Weight (kg)<span className="text-red-500">*</span></label><input type="number" value={uf.weight} onChange={e=>{const v=e.target.value;if(uf.height&&v){const rec=getRecommendedSize(uf.gender,parseFloat(uf.height),parseFloat(v));setUniformForm(p=>({...p,weight:v,recommendedSize:rec.code+'('+rec.label+')',selectedSize:rec.code,outerwearSize:rec.label}));}else setUf('weight',v);}} className="w-full p-3 bg-slate-50 rounded-xl text-sm font-bold outline-none" min="30" max="150"/></div>
+                  <div className="space-y-1"><label className="text-sm font-black text-slate-700">身高 Height (cm)<span className="text-red-500">*</span></label><input type="number" value={uf.height} onChange={e=>{const v=e.target.value;if(v&&uf.weight){const rec=getRecommendedSize(uf.gender,parseFloat(v),parseFloat(uf.weight));setUniformForm(p=>({...p,height:v,recommendedSize:rec.code+'('+rec.label+')',selectedSize:rec.code}));}else setUf('height',v);}} className="w-full p-3 bg-slate-50 rounded-xl text-sm font-bold outline-none" min="140" max="220"/></div>
+                  <div className="space-y-1"><label className="text-sm font-black text-slate-700">體重 Weight (kg)<span className="text-red-500">*</span></label><input type="number" value={uf.weight} onChange={e=>{const v=e.target.value;if(uf.height&&v){const rec=getRecommendedSize(uf.gender,parseFloat(uf.height),parseFloat(v));setUniformForm(p=>({...p,weight:v,recommendedSize:rec.code+'('+rec.label+')',selectedSize:rec.code}));}else setUf('weight',v);}} className="w-full p-3 bg-slate-50 rounded-xl text-sm font-bold outline-none" min="30" max="150"/></div>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1"><label className="text-sm font-black text-slate-400">胸圍 Chest (cm)</label><input type="number" value={uf.chest} onChange={e=>setUf('chest',e.target.value)} className="w-full p-3 bg-slate-50 rounded-xl text-sm font-bold outline-none"/></div>
@@ -5571,60 +5617,84 @@ const App = () => {
 
               {/* 選擇套裝 */}
               <div className="bg-white rounded-3xl border shadow-sm p-6 space-y-4">
-                <h3 className="font-black text-lg text-slate-700">選擇套裝 Choose Uniform Set<span className="text-red-500">*</span></h3>
-                <div className="grid grid-cols-2 gap-3">
-                  <button onClick={()=>setUf('uniformType','A_shirt')} className={'p-5 rounded-2xl border-2 text-left transition-all '+(uf.uniformType==='A_shirt'?'border-blue-600 bg-blue-50':'border-slate-200 hover:border-slate-300')}>
+                <h3 className="font-black text-lg text-slate-700">② 選擇套裝 Choose Uniform Set<span className="text-red-500">*</span></h3>
+                <div className={'grid gap-3 '+(uf.gender==='female'?'grid-cols-1':'grid-cols-2')}>
+                  <button onClick={()=>{const gt='shirt';const rec=(uf.height&&uf.weight)?getRecommendedSize(uf.gender,parseFloat(uf.height),parseFloat(uf.weight),gt):null;setUniformForm(p=>({...p,uniformType:'A_shirt',selectedSize:rec?rec.code:'',recommendedSize:rec?rec.code+'('+rec.label+')':'',outerwearSize:'',longSleeveQty:0,shortSleeveQty:0}));}} className={'p-5 rounded-2xl border-2 text-left transition-all '+(uf.uniformType==='A_shirt'?'border-blue-600 bg-blue-50':'border-slate-200 hover:border-slate-300')}>
                     <div className="font-black text-slate-700">A 一般職員</div>
                     <div className="font-black text-slate-700 text-xs">General Staff</div>
                     <div className="text-sm text-slate-500 mt-2">襯衫 Shirt × 12</div>
-                    <div className="text-sm text-slate-500">西裝外套 Blazer × 1</div>
+                    <div className="text-sm text-slate-500">{uf.gender==='female'?'西裝外套 Suit Jacket × 1':'制服外套 Uniform Jacket × 1'}</div>
                   </button>
-                  <button onClick={()=>setUf('uniformType','B_polo')} className={'p-5 rounded-2xl border-2 text-left transition-all '+(uf.uniformType==='B_polo'?'border-blue-600 bg-blue-50':'border-slate-200 hover:border-slate-300')}>
+                  {uf.gender==='male' && <button onClick={()=>{const gt='polo';const rec=(uf.height&&uf.weight)?getRecommendedSize(uf.gender,parseFloat(uf.height),parseFloat(uf.weight),gt):null;setUniformForm(p=>({...p,uniformType:'B_polo',selectedSize:rec?rec.code:'',recommendedSize:rec?rec.code+'('+rec.label+')':'',outerwearSize:'',longSleeveQty:0,shortSleeveQty:0}));}} className={'p-5 rounded-2xl border-2 text-left transition-all '+(uf.uniformType==='B_polo'?'border-blue-600 bg-blue-50':'border-slate-200 hover:border-slate-300')}>
                     <div className="font-black text-slate-700">B 司機/工務/廚師</div>
                     <div className="font-black text-slate-700 text-xs">Driver/Maintenance/Chef</div>
                     <div className="text-sm text-slate-500 mt-2">POLO衫 × 12</div>
-                    <div className="text-sm text-slate-500">夾克 Jacket × 2</div>
-                  </button>
+                    <div className="text-sm text-slate-500">工作夾克 Work Jacket × 2</div>
+                  </button>}
                 </div>
               </div>
 
               {/* 尺寸、數量與外套 — 選套裝後才顯示 */}
-              {uf.uniformType && <>
+              {uf.uniformType && (()=>{
+                const garmentGender = uf.uniformType==='B_polo' ? 'male' : uf.gender;
+                const garmentTypes = uf.uniformType==='A_shirt'
+                  ? ['shirt_short','shirt_long',(uf.gender==='female'?'suit_jacket':'uniform_jacket')]
+                  : ['polo','work_jacket'];
+                const garmentLabels = {shirt_short:'短袖襯衫 Short-Sleeve Shirt',shirt_long:'長袖襯衫 Long-Sleeve Shirt',polo:'POLO衫 Work Polo Shirt',uniform_jacket:'制服外套 Uniform Jacket',work_jacket:'工作夾克 Work Jacket',suit_jacket:'西裝外套 Suit Jacket'};
+                const renderSizeTable = (gType) => {
+                  const rows = uniformGarmentSizes.filter(g=>g.gender===garmentGender&&g.garment_type===gType);
+                  if (!rows.length) return null;
+                  const hasLongSleeve = rows.some(r=>r.long_sleeve_length!=null);
+                  return (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs border-collapse">
+                        <thead><tr className="bg-slate-100">
+                          {['尺寸 Size','肩寬 Shoulder','胸寬 Chest','衣長 Length','袖長 Sleeve'].map(h=><th key={h} className="px-2 py-1.5 text-left font-black text-slate-500 border border-slate-200">{h}</th>)}
+                          {hasLongSleeve && <th className="px-2 py-1.5 text-left font-black text-slate-500 border border-slate-200">長袖袖長 Long Sleeve</th>}
+                        </tr></thead>
+                        <tbody>{rows.map((r,i)=>(
+                          <tr key={i} className={r.size_code===uf.selectedSize?'bg-blue-50 font-black':r.size_code===uf.outerwearSize?'bg-purple-50 font-black':''}>
+                            <td className="px-2 py-1.5 border border-slate-200 font-bold text-slate-700">{r.size_code}</td>
+                            <td className="px-2 py-1.5 border border-slate-200 text-slate-600">{r.shoulder_width}</td>
+                            <td className="px-2 py-1.5 border border-slate-200 text-slate-600">{r.chest_width}</td>
+                            <td className="px-2 py-1.5 border border-slate-200 text-slate-600">{r.full_length}</td>
+                            <td className="px-2 py-1.5 border border-slate-200 text-slate-600">{r.sleeve_length}</td>
+                            {hasLongSleeve && <td className="px-2 py-1.5 border border-slate-200 text-slate-600">{r.long_sleeve_length||''}</td>}
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  );
+                };
+                const outerwearLabel = uf.uniformType==='A_shirt'
+                  ? (uf.gender==='female'?'另配西裝外套 Suit Jacket':'另配制服外套 Uniform Jacket')
+                  : '另配工作夾克 Work Jacket';
+                const outerwearQty = uf.uniformType==='A_shirt' ? 1 : 2;
+                const recCode = uf.recommendedSize ? uf.recommendedSize.split('(')[0] : '';
+                return <>
+              {/* ③ 襯衫/POLO 尺寸 */}
               <div className="bg-white rounded-3xl border shadow-sm p-6 space-y-4">
-                <div className="flex items-center gap-2">
-                  <span className={'px-3 py-1 rounded-lg text-xs font-black '+(uf.uniformType==='A_shirt'?'bg-blue-100 text-blue-700':'bg-purple-100 text-purple-700')}>{uf.uniformType==='A_shirt'?'方案 A':'方案 B'}</span>
-                  <span className="text-sm font-black text-slate-700">{uf.uniformType==='A_shirt'?'一般職員 — 襯衫 + 西裝外套':'司機/工務/廚師 — POLO衫 + 夾克'}</span>
-                </div>
-                {uf.recommendedSize && <div className="p-3 bg-blue-50 rounded-xl flex items-center justify-between"><span className="text-sm text-slate-500">系統推薦尺寸</span><span className="text-2xl font-black text-blue-600">{uf.recommendedSize}</span></div>}
-                <div className="space-y-1"><label className="text-sm font-black text-slate-700">{uf.uniformType==='A_shirt'?'襯衫尺寸 Shirt Size':'POLO衫尺寸 POLO Shirt Size'}<span className="text-red-500">*</span></label>
-                  <div className="flex gap-1 flex-wrap">
-                    {genderSizes.map(s=>(
-                      <button key={s.size_code} onClick={()=>setUf('selectedSize',s.size_code)} className={'w-16 h-16 rounded-xl font-black transition-all flex flex-col items-center justify-center '+(uf.selectedSize===s.size_code?'bg-blue-600 text-white shadow':'bg-slate-100 text-slate-400 hover:text-slate-600')}>
-                        <div className="text-lg">{s.size_code}</div>
-                        <div className="text-xs opacity-70">{s.size_label}</div>
+                <h3 className="font-black text-lg text-slate-700">③ {uf.uniformType==='A_shirt'?'襯衫尺寸 Shirt Size':'POLO衫尺寸 POLO Shirt Size'}<span className="text-red-500">*</span></h3>
+                {uf.recommendedSize && <div className="p-3 bg-blue-50 rounded-xl flex items-center justify-between"><span className="text-sm text-slate-500">依身高體重推薦</span><span className="text-2xl font-black text-blue-600">{uf.recommendedSize}</span></div>}
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                  {genderSizes.map(s=>{
+                    const isRec = s.size_code===recCode;
+                    const isSel = s.size_code===uf.selectedSize;
+                    const shortG = uniformGarmentSizes.find(g=>g.gender===garmentGender&&g.garment_type===(uf.uniformType==='A_shirt'?'shirt_short':'polo')&&g.size_code===s.size_code);
+                    return (
+                      <button key={s.size_code} onClick={()=>setUf('selectedSize',s.size_code)} className={'relative p-3 rounded-xl border-2 text-left transition-all '+(isSel?'border-blue-600 bg-blue-50 shadow':'border-slate-200 hover:border-slate-300')}>
+                        {isRec && <span className="absolute -top-2 -right-2 px-1.5 py-0.5 bg-blue-600 text-white text-[10px] font-black rounded-full">推薦</span>}
+                        <div className="flex items-baseline gap-1.5">
+                          <span className={'text-lg font-black '+(isSel?'text-blue-600':'text-slate-700')}>{s.size_code}</span>
+                          <span className="text-xs text-slate-400">({s.size_label})</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-1">{s.min_height}-{s.max_height>=999?'':s.max_height}cm · {s.min_weight}-{s.max_weight>=999?'':s.max_weight}kg</div>
+                        {shortG && <div className="text-[11px] text-slate-400">肩{shortG.shoulder_width} 胸{shortG.chest_width}</div>}
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
-                {uf.selectedSize && uf.recommendedSize && !uf.recommendedSize.startsWith(uf.selectedSize+'(') && <p className="text-amber-600 text-sm font-bold">您選擇的尺寸與系統推薦不同 Your selection differs from the recommendation</p>}
-                <details className="text-sm">
-                  <summary className="font-black text-slate-700 cursor-pointer">尺寸對照表 Size Chart（成衣尺寸，公分）({uf.gender==='male'?'男 Male':'女 Female'})</summary>
-                  <div className="overflow-x-auto mt-2">
-                    <table className="w-full text-xs border-collapse">
-                      <thead><tr className="bg-slate-100">{['尺寸','肩寬','胸寬','全長','袖長'].map(h=><th key={h} className="px-2 py-1.5 text-left font-black text-slate-500 border border-slate-200">{h}</th>)}</tr></thead>
-                      <tbody>{genderSizes.map(s=>(
-                        <tr key={s.id} className={s.size_code===uf.selectedSize?'bg-blue-50 font-black':''}>
-                          <td className="px-2 py-1.5 border border-slate-200 font-bold text-slate-700">{(uf.gender==='male'?'男':'女')} {s.size_code}({s.size_label})</td>
-                          <td className="px-2 py-1.5 border border-slate-200 text-slate-600">{s.shoulder_width}</td>
-                          <td className="px-2 py-1.5 border border-slate-200 text-slate-600">{s.chest_width}</td>
-                          <td className="px-2 py-1.5 border border-slate-200 text-slate-600">{s.full_length}</td>
-                          <td className="px-2 py-1.5 border border-slate-200 text-slate-600">{s.sleeve_length}</td>
-                        </tr>
-                      ))}</tbody>
-                    </table>
-                  </div>
-                </details>
-                <hr className="border-slate-200"/>
+                {uf.selectedSize && uf.recommendedSize && !uf.recommendedSize.startsWith(uf.selectedSize+'(') && <p className="text-amber-600 text-sm font-bold">⚠ 您選擇的尺寸與系統推薦不同</p>}
                 {uf.selectedSize && <div className="p-4 bg-slate-50 rounded-xl space-y-3">
                   <p className="text-sm font-black text-slate-700">已選 {uf.selectedSize}({genderSizes.find(s=>s.size_code===uf.selectedSize)?.size_label})</p>
                   <div className="flex items-center justify-between">
@@ -5647,18 +5717,35 @@ const App = () => {
                   </div>
                   <p className={'text-sm font-bold px-3 py-2 rounded-lg '+((uf.longSleeveQty+uf.shortSleeveQty)===12?'text-green-600 bg-green-50':(uf.longSleeveQty+uf.shortSleeveQty)>12?'text-red-600 bg-red-50':'text-amber-600 bg-amber-50')}>共 {uf.longSleeveQty+uf.shortSleeveQty} 件{(uf.longSleeveQty+uf.shortSleeveQty)===12?'，已領滿額度':(uf.longSleeveQty+uf.shortSleeveQty)>12?'，超過 12 件額度':'（額度 12 件）'}</p>
                 </div>}
-                <hr className="border-slate-200"/>
-                <div>
-                  <span className="text-sm font-black text-slate-700">{uf.uniformType==='A_shirt'?'另配西裝外套 Blazer':'另配夾克 Jacket'}</span>
-                  <span className="text-sm font-black text-slate-700 ml-2">{uf.uniformType==='A_shirt'?'1 件':'2 件'}</span>
-                  <p className="text-xs text-slate-400 mt-1">不計入 12 件額度</p>
-                  <div className="flex gap-1 flex-wrap mt-2">
-                    {outerwearSizeLabels.map(s=><button key={s} onClick={()=>setUf('outerwearSize',s)} className={'px-5 py-2.5 rounded-xl text-sm font-black transition-all '+(uf.outerwearSize===s?'bg-blue-600 text-white shadow':'bg-slate-100 text-slate-400')}>{s}</button>)}
+                <details className="text-sm bg-slate-50 rounded-xl p-4">
+                  <summary className="font-black text-slate-700 cursor-pointer">{uf.uniformType==='A_shirt'?'襯衫':'POLO衫'}尺寸對照表 Size Chart（成衣尺寸，公分 cm）</summary>
+                  <div className="mt-3 space-y-4">
+                    {garmentTypes.filter(gt=>gt!=='suit_jacket'&&gt!=='uniform_jacket'&&gt!=='work_jacket').map(gt=>(
+                      <div key={gt}>
+                        <p className="text-xs font-black text-slate-500 mb-1">{garmentLabels[gt]}</p>
+                        {renderSizeTable(gt)}
+                      </div>
+                    ))}
                   </div>
-                </div>
+                </details>
               </div>
 
-              </>}
+              {/* ④ 外套尺寸 */}
+              <div className="bg-white rounded-3xl border shadow-sm p-6 space-y-4">
+                <h3 className="font-black text-lg text-slate-700">④ {outerwearLabel}<span className="text-red-500">*</span></h3>
+                <p className="text-xs text-slate-400">{outerwearQty} 件，不計入 12 件額度</p>
+                <div className="flex gap-2 flex-wrap">
+                  {outerwearSizeLabels.map(s=><button key={s} onClick={()=>setUf('outerwearSize',s)} className={'px-5 py-3 rounded-xl text-sm font-black border-2 transition-all '+(uf.outerwearSize===s?'border-blue-600 bg-blue-50 text-blue-600 shadow':'border-slate-200 text-slate-400 hover:border-slate-300')}>{s}</button>)}
+                </div>
+                <details className="text-sm bg-slate-50 rounded-xl p-4">
+                  <summary className="font-black text-slate-700 cursor-pointer">{garmentLabels[garmentTypes[garmentTypes.length-1]]}尺寸對照表 Size Chart</summary>
+                  <div className="mt-3">
+                    {(()=>{const gt=garmentTypes[garmentTypes.length-1]; return renderSizeTable(gt);})()}
+                  </div>
+                </details>
+              </div>
+
+              </>;})()}
 
               {/* 送出 */}
               <button onClick={()=>{if(!uf.location)return alert('請選擇據點');if(!uf.height||!uf.weight)return alert('請輸入身高和體重');if(!uf.selectedSize)return alert('請選擇尺寸');if(!uf.uniformType)return alert('請選擇套裝類型');if(!uf.outerwearSize)return alert('請選擇外套尺寸');const total=uf.longSleeveQty+uf.shortSleeveQty;if(total===0)return alert('請至少選擇 1 件');if(total>12)return alert('總數不可超過 12 件');handleUniformSubmit();}} disabled={uniformSubmitting} className="w-full py-4 bg-blue-900 text-white rounded-xl font-black text-sm disabled:opacity-50">{uniformSubmitting?'送出中...':'送出申領 Submit Application'}</button>
@@ -5767,89 +5854,363 @@ const App = () => {
             )}
 
             {/* 庫存管理 */}
-            {uniformAdminTab==='inventory' && (
-              <div className="space-y-4">
-                {/* 新增庫存 */}
-                {(()=>{
-                  const itemTypes = [{id:'shirt_long',label:'襯衫長袖'},{id:'shirt_short',label:'襯衫短袖'},{id:'polo_long',label:'POLO長袖'},{id:'polo_short',label:'POLO短袖'},{id:'blazer',label:'西裝外套'},{id:'jacket',label:'夾克'}];
-                  const sizes = ['XS','S','M','L','XL','2XL','3XL'];
-                  const ai = uniformAddInv;
-                  return <>
-                    <button onClick={()=>{setUniformShowAddInv(!uniformShowAddInv);if(!uniformShowAddInv)setUniformAddInv({location:_locF||locations[0],item_type:'shirt_long',size:'M',quantity:0});}} className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-black">{uniformShowAddInv?'收起':'+ 新增庫存'}</button>
-                    {uniformShowAddInv && (
-                      <div className="bg-white rounded-3xl border shadow-sm p-4 space-y-3">
-                        <div className="grid grid-cols-2 gap-3">
-                          <div className="space-y-1">
-                            <label className="text-sm font-black text-slate-400">據點</label>
-                            <select value={ai.location} onChange={e=>setUniformAddInv({...ai,location:e.target.value})} className="w-full p-2.5 bg-slate-50 rounded-xl text-sm font-bold outline-none">{locations.map(l=><option key={l} value={l}>{l}</option>)}</select>
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-sm font-black text-slate-400">品類</label>
-                            <select value={ai.item_type} onChange={e=>setUniformAddInv({...ai,item_type:e.target.value})} className="w-full p-2.5 bg-slate-50 rounded-xl text-sm font-bold outline-none">{itemTypes.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select>
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-sm font-black text-slate-400">尺寸</label>
-                            <select value={ai.size} onChange={e=>setUniformAddInv({...ai,size:e.target.value})} className="w-full p-2.5 bg-slate-50 rounded-xl text-sm font-bold outline-none">{sizes.map(s=><option key={s} value={s}>{s}</option>)}</select>
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-sm font-black text-slate-400">數量</label>
-                            <input type="number" value={ai.quantity} onChange={e=>setUniformAddInv({...ai,quantity:parseInt(e.target.value)||0})} className="w-full p-2.5 bg-slate-50 rounded-xl text-sm font-bold outline-none"/>
-                          </div>
-                        </div>
-                        <button onClick={async()=>{await api.createInventory(ai.location,ai.item_type,ai.size,ai.quantity);reloadInv();setUniformShowAddInv(false);alert('庫存已新增');}} className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-black">確認新增</button>
-                      </div>
-                    )}
-                  </>;
-                })()}
+            {uniformAdminTab==='inventory' && (()=>{
+              const itemTypes = [
+                {id:'shirt_short',label:'襯衫短袖',icon:'👔'},{id:'shirt_long',label:'襯衫長袖',icon:'👔'},
+                {id:'polo_short',label:'POLO短袖',icon:'🏷'},{id:'polo_long',label:'POLO長袖',icon:'🏷'},
+                {id:'blazer',label:'外套（舊）',icon:'🧥'},{id:'blazer_f',label:'女生西裝外套',icon:'🧥'},{id:'blazer_m',label:'男生制服外套',icon:'🧥'},
+                {id:'jacket',label:'工作夾克',icon:'🧥'},
+              ];
+              const itemTypeLabels = Object.fromEntries(itemTypes.map(t=>[t.id,t.label]));
+              const shirtSizesM = ['37','38','39','40','41','42','43','44','45'];
+              const shirtSizesF = ['7','9','11','13','15','18'];
+              const poloSizes = ['M','L','XL','2L','3L'];
+              const blazerMSizes = ['L','XL','2L','3L','4L','5L'];
+              const blazerFSizes = ['S','M','L','XL'];
+              const jacketSizes = ['5','4','3','2','1','L1','L2'];
+              const oldBlazerSizes = ['M','L','XL','2L','3L'];
+              const getSizesForType = (t) => {
+                if(t==='shirt_short'||t==='shirt_long') return [...shirtSizesF,...shirtSizesM];
+                if(t==='polo_short'||t==='polo_long') return poloSizes;
+                if(t==='blazer_f') return blazerFSizes;
+                if(t==='blazer_m') return blazerMSizes;
+                if(t==='jacket') return jacketSizes;
+                return oldBlazerSizes;
+              };
+              const ai = uniformAddInv;
+              const typeOrder = ['shirt_short','shirt_long','polo_short','polo_long','blazer_f','blazer_m','blazer','jacket'];
 
-                {/* 庫存列表 */}
-                {(()=>{
-                  const itemTypeLabels = {shirt_long:'襯衫長袖',shirt_short:'襯衫短袖',polo_long:'POLO長袖',polo_short:'POLO短袖',blazer:'西裝外套',jacket:'夾克'};
-                  const grouped = {};
-                  uniformInventory.forEach(inv=>{
-                    if(!grouped[inv.location]) grouped[inv.location]={};
-                    if(!grouped[inv.location][inv.item_type]) grouped[inv.location][inv.item_type]={};
-                    grouped[inv.location][inv.item_type][inv.size] = inv;
-                  });
-                  return Object.entries(grouped).length > 0 ? Object.entries(grouped).map(([loc, types])=>(
-                    <div key={loc} className="bg-white rounded-3xl border shadow-sm overflow-hidden">
-                      <div className="px-6 py-3 bg-slate-900 text-white font-black text-sm">{loc}</div>
-                      {Object.entries(types).map(([type, sizes])=>(
-                        <div key={type} className="border-b last:border-b-0">
-                          <div className="px-6 py-2 bg-slate-50 text-sm font-black text-slate-600">{itemTypeLabels[type]||type}</div>
-                          <div className="px-6 py-2 flex flex-wrap gap-2">
-                            {Object.entries(sizes).map(([size, inv])=>(
-                              <div key={size} className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 rounded-lg">
-                                <span className="text-sm font-black text-slate-700">{size}</span>
-                                <span className={'text-sm font-bold '+(inv.quantity<=0?'text-red-500':inv.quantity<=5?'text-amber-600':'text-slate-500')}>{inv.quantity}</span>
-                                <button onClick={async()=>{const q=prompt('調整數量（正=入庫 負=出庫）:');if(!q)return;const n=parseInt(q);if(isNaN(n))return;const r=prompt('原因:')||'';await api.adjustInventory(inv.id,n,r,empInfo.name);reloadInv();}} className="text-xs text-blue-500 font-bold hover:underline">調整</button>
-                                <button onClick={async()=>{if(uniformInvLogId===inv.id){setUniformInvLogId(null);setUniformInvLogs([]);return;}setUniformInvLogId(inv.id);const logs=await api.getInventoryLogs(inv.id);setUniformInvLogs(logs);}} className="text-xs text-slate-400 font-bold hover:underline">{uniformInvLogId===inv.id?'收起紀錄':'紀錄'}</button>
-                              </div>
-                            ))}
-                          </div>
-                          {/* 異動紀錄 */}
-                          {Object.entries(sizes).some(([,inv])=>uniformInvLogId===inv.id) && uniformInvLogs.length>0 && (
-                            <div className="px-6 py-2 bg-blue-50 border-t">
-                              <div className="text-xs font-black text-blue-700 mb-1">異動紀錄</div>
-                              <div className="space-y-1 max-h-40 overflow-y-auto">
-                                {uniformInvLogs.map(l=>(
-                                  <div key={l.id} className="flex items-center gap-2 text-xs">
-                                    <span className="text-slate-400">{l.created_at?.slice(0,16)}</span>
-                                    <span className={'font-bold '+(l.change_qty>0?'text-green-600':'text-red-500')}>{l.change_qty>0?'+':''}{l.change_qty}</span>
-                                    <span className="text-slate-600">{l.reason}</span>
-                                    <span className="text-slate-400">{l.operator}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
+              // 分組
+              const grouped = {};
+              uniformInventory.forEach(inv=>{
+                if(!grouped[inv.location]) grouped[inv.location]={};
+                if(!grouped[inv.location][inv.item_type]) grouped[inv.location][inv.item_type]=[];
+                grouped[inv.location][inv.item_type].push(inv);
+              });
+              // 按 typeOrder 排序
+              Object.values(grouped).forEach(types=>{
+                const sorted = {};
+                typeOrder.forEach(t=>{ if(types[t]) sorted[t]=types[t]; });
+                Object.keys(types).forEach(t=>{ if(!sorted[t]) sorted[t]=types[t]; });
+                Object.keys(types).forEach(k=>delete types[k]);
+                Object.assign(types, sorted);
+              });
+
+              const totalByLoc = {};
+              uniformInventory.forEach(inv=>{
+                totalByLoc[inv.location] = (totalByLoc[inv.location]||0) + inv.quantity;
+              });
+
+              const invLoc = uniformInvLoc || _locF || Object.keys(grouped)[0] || locations[0];
+              const setInvLoc = setUniformInvLoc;
+
+              // --- 大陸庫存明細 helpers ---
+              const detailReload = () => {
+                if (invDetailPeriod) api.getInvDetail(invLoc, invDetailPeriod).then(setInvDetailData).catch(()=>{});
+              };
+              const detailReloadPeriods = () => {
+                api.getInvDetailPeriods(invLoc).then(ps => { setInvDetailPeriods(ps); if(!invDetailPeriod && ps.length>0) setInvDetailPeriod(ps[0]); }).catch(()=>{});
+              };
+              // 首次進入大陸時載入
+              if (invDetailPeriods.length===0) {
+                detailReloadPeriods();
+                api.getInvDetailTypes(invDetailLoc).then(setInvDetailTypes).catch(()=>{});
+              }
+              const detailDataMap = {};
+              invDetailData.forEach(r => { detailDataMap[r.item_type+'|'+r.size] = r; });
+              // 合計分組 - 動態從 types 生成
+              const detailSummaryGroups = (()=>{
+                const groups = [];
+                const seen = new Set();
+                invDetailTypes.forEach(t=>{
+                  const cat = t.col_b; // 子類作為分組依據
+                  if(!seen.has(cat)){
+                    seen.add(cat);
+                    groups.push({label:cat+'合計', types: invDetailTypes.filter(x=>x.col_b===cat).map(x=>x.item_type)});
+                  }
+                });
+                return groups;
+              })();
+              const df6 = ['opening','transfer_in','transfer_out','issued','returned','closing'];
+              const dfLabels = {'opening':'期初库存','transfer_in':'本月调入','transfer_out':'本月调出','issued':'本月领取','returned':'本月缴回','closing':'期末库存'};
+              const dconds = ['new','good','fair'];
+              const dcondLabels = {'new':'全新','good':'8/9成新','fair':'半新'};
+              const dEditable = ['transfer_in','transfer_out','issued','returned'];
+              const dY = invDetailPeriod ? parseInt(invDetailPeriod.slice(0,4)) : 2026;
+              const dM = invDetailPeriod ? parseInt(invDetailPeriod.slice(5,7)) : 1;
+              const handleDetailChange = (rowId, field, val) => { setInvDetailEditing(prev => ({...prev, [rowId+'_'+field]: val})); };
+              const handleDetailSave = async (rowId, field) => {
+                const key = rowId+'_'+field;
+                const val = invDetailEditing[key];
+                if (val === undefined) return;
+                await api.updateInvDetail(rowId, {[field]: parseInt(val)||0});
+                setInvDetailEditing(prev => { const n={...prev}; delete n[key]; return n; });
+                detailReload();
+              };
+              const handleDetailKeyDown = (e, rowId, field) => { if(e.key==='Enter'){e.target.blur();} };
+              // 摘要統計
+              const sumField = (f) => invDetailData.reduce((s,r)=>s+(r[f]||0),0);
+              const totalClosing = sumField('closing_new')+sumField('closing_good')+sumField('closing_fair');
+              const totalOpening = sumField('opening_new')+sumField('opening_good')+sumField('opening_fair');
+              const totalIssued = sumField('issued_new')+sumField('issued_good')+sumField('issued_fair');
+              const totalReturned = sumField('returned_new')+sumField('returned_good')+sumField('returned_fair');
+              const totalTransferIn = sumField('transfer_in_new')+sumField('transfer_in_good')+sumField('transfer_in_fair');
+              const totalTransferOut = sumField('transfer_out_new')+sumField('transfer_out_good')+sumField('transfer_out_fair');
+              const stockChange = totalClosing - totalOpening;
+              // 顯示數值：0 顯示 -
+              const dv = (v) => v===0 ? '-' : v;
+
+              return <div className="space-y-4">
+                {/* 據點選擇 */}
+                <div className="flex gap-2 flex-wrap">
+                  {(_locF ? [_locF] : locations).map(l=>(
+                    <button key={l} onClick={()=>{setInvLoc(l);setUniformInvLoc(l);setInvDetailLoc(l);setInvDetailPeriod('');setInvDetailPeriods([]);setInvDetailData([]);setInvDetailTypes([]);api.getInvDetailPeriods(l).then(ps=>{setInvDetailPeriods(ps);if(ps.length>0){setInvDetailPeriod(ps[0]);api.getInvDetail(l,ps[0]).then(setInvDetailData).catch(()=>{});}}).catch(()=>{});api.getInvDetailTypes(l).then(setInvDetailTypes).catch(()=>{});}} className={'px-4 py-2 rounded-xl text-sm font-black transition-all '+(invLoc===l?'bg-slate-900 text-white shadow':'bg-white text-slate-500 border hover:border-slate-300')}>{l}</button>
+                  ))}
+                </div>
+
+                {/* ===== 大陸：月度庫存明細 ===== */}
+                {true ? (<div className="space-y-4">
+                  <div className="flex flex-wrap gap-3 items-center">
+                    <select value={invDetailPeriod} onChange={e=>{setInvDetailPeriod(e.target.value);}} className="px-3 py-2 bg-white border rounded-xl text-sm font-bold outline-none">
+                      {invDetailPeriods.map(p=><option key={p} value={p}>{p}</option>)}
+                    </select>
+                    <button onClick={async()=>{
+                      const nextM = dM===12 ? `${dY+1}-01` : `${dY}-${String(dM+1).padStart(2,'0')}`;
+                      if(!confirm(`初始化 ${nextM}？（上月期末→本月期初）`)) return;
+                      const res = await api.initInvDetailPeriod(invLoc, nextM);
+                      alert(res.message);
+                      detailReloadPeriods();
+                      setInvDetailPeriod(nextM);
+                    }} className="px-3 py-2 bg-blue-600 text-white rounded-xl text-sm font-black">初始化下月</button>
+                    <button onClick={()=>{
+                      window.open(`/api/uniform/inv-detail/export?location=${encodeURIComponent(invLoc)}&period=${invDetailPeriod}`,'_blank');
+                    }} className="px-3 py-2 bg-green-600 text-white rounded-xl text-sm font-black">Excel 匯出</button>
+                    <label className="px-3 py-2 bg-amber-500 text-white rounded-xl text-sm font-black cursor-pointer">
+                      Excel 匯入
+                      <input type="file" accept=".xlsx" className="hidden" onChange={async(e)=>{
+                        const f=e.target.files[0]; if(!f) return;
+                        const fd=new FormData(); fd.append('file',f);
+                        const res=await fetch(`/api/uniform/inv-detail/import?location=${encodeURIComponent(invLoc)}`,{method:'POST',body:fd}).then(r=>r.json());
+                        alert(`匯入完成: ${res.imported} 筆 (${res.period})`+(res.warnings?.length?'\n警告:\n'+res.warnings.join('\n'):''));
+                        detailReloadPeriods();
+                        if(res.period) setInvDetailPeriod(res.period);
+                        detailReload();
+                        e.target.value='';
+                      }}/>
+                    </label>
+                  </div>
+                  {invDetailPeriod && <div className="text-center">
+                    <div className="text-lg font-black text-slate-700">{dY}年{dM}月 {invLoc}庫存明細表</div>
+                  </div>}
+
+                  {/* 摘要卡片 */}
+                  {invDetailData.length > 0 && (
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="bg-white rounded-2xl border shadow-sm p-4">
+                        <div className="text-xs font-bold text-slate-400 mb-1">期末庫存</div>
+                        <div className="text-2xl font-black text-slate-800">{totalClosing.toLocaleString()}</div>
+                        <div className={'text-xs font-bold mt-1 '+(stockChange>0?'text-green-600':stockChange<0?'text-red-500':'text-slate-400')}>
+                          {stockChange>0?'▲':stockChange<0?'▼':''}較期初 {stockChange>0?'+':''}{stockChange.toLocaleString()}
                         </div>
-                      ))}
+                      </div>
+                      <div className="bg-white rounded-2xl border shadow-sm p-4">
+                        <div className="text-xs font-bold text-slate-400 mb-1">本月領取</div>
+                        <div className="text-2xl font-black text-orange-600">{totalIssued.toLocaleString()}</div>
+                      </div>
+                      <div className="bg-white rounded-2xl border shadow-sm p-4">
+                        <div className="text-xs font-bold text-slate-400 mb-1">本月繳回</div>
+                        <div className="text-2xl font-black text-green-600">{totalReturned.toLocaleString()}</div>
+                      </div>
+                      <div className="bg-white rounded-2xl border shadow-sm p-4">
+                        <div className="text-xs font-bold text-slate-400 mb-1">調撥</div>
+                        <div className="flex gap-3">
+                          <div><span className="text-xs text-slate-400">入</span> <span className="font-black text-blue-600">{totalTransferIn.toLocaleString()}</span></div>
+                          <div><span className="text-xs text-slate-400">出</span> <span className="font-black text-purple-600">{totalTransferOut.toLocaleString()}</span></div>
+                        </div>
+                      </div>
                     </div>
-                  )) : <div className="bg-white rounded-3xl border shadow-sm p-8 text-center text-slate-300 text-sm">尚未建立庫存資料</div>;
-                })()}
-              </div>
-            )}
+                  )}
+
+                  {/* 表格 */}
+                  {invDetailData.length > 0 ? (
+                    <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
+                      <div className="overflow-auto" style={{maxHeight:'75vh'}}>
+                        <table className="w-full text-sm" style={{minWidth:'1400px',borderSpacing:0}}>
+                          <thead>
+                            <tr>
+                              <th className="px-3 py-2 text-left font-black text-slate-600 sticky left-0 top-0 z-30" style={{minWidth:'80px',width:'80px',background:'#e2e8f0',boxShadow:'1px 1px 0 #cbd5e1'}}>品項</th>
+                              <th className="px-2 py-2 text-center font-black text-slate-600 sticky top-0 z-30" style={{minWidth:'55px',width:'55px',left:'80px',background:'#e2e8f0',boxShadow:'1px 1px 0 #cbd5e1'}}>尺寸</th>
+                              {df6.map(f=>{
+                                const bgc = {opening:'#e2e8f0',transfer_in:'#dbeafe',transfer_out:'#ede9fe',issued:'#ffedd5',returned:'#dcfce7',closing:'#e2e8f0'};
+                                const tc = {opening:'#475569',transfer_in:'#1e40af',transfer_out:'#6b21a8',issued:'#9a3412',returned:'#166534',closing:'#334155'};
+                                return dconds.map(c=><th key={f+'_'+c} className="px-1 py-2 text-center font-black text-xs sticky top-0 z-20" style={{background:bgc[f],color:tc[f],boxShadow:'0 1px 0 #cbd5e1'}}>{c==='new'?dfLabels[f]:''}</th>);
+                              })}
+                              <th className="px-2 py-2 text-center font-black text-slate-700 sticky top-0 z-20" style={{background:'#fef3c7',boxShadow:'0 1px 0 #cbd5e1'}}>合計</th>
+                            </tr>
+                            <tr>
+                              <th className="px-3 py-1 sticky left-0 z-30" style={{background:'#f1f5f9',top:'35px',boxShadow:'1px 2px 0 #cbd5e1'}}></th>
+                              <th className="px-2 py-1 sticky z-30" style={{background:'#f1f5f9',left:'80px',top:'35px',boxShadow:'1px 2px 0 #cbd5e1'}}></th>
+                              {df6.map(f=>{
+                                const bgc = {opening:'#f1f5f9',transfer_in:'#eff6ff',transfer_out:'#f5f3ff',issued:'#fff7ed',returned:'#f0fdf4',closing:'#f1f5f9'};
+                                return dconds.map(c=><th key={f+'_'+c} className="px-1 py-1 text-center text-xs font-bold text-slate-500 sticky z-20" style={{background:bgc[f],top:'35px',boxShadow:'0 2px 0 #cbd5e1'}}>{dcondLabels[c]}</th>);
+                              })}
+                              <th className="px-2 py-1 sticky z-20" style={{background:'#fef3c7',top:'35px',boxShadow:'0 2px 0 #cbd5e1'}}></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {invDetailTypes.map((typeInfo, ti) => {
+                              // 品項分組標題行
+                              const groupClosing = typeInfo.sizes.reduce((s,sz)=>{const r=detailDataMap[typeInfo.item_type+'|'+sz];return s+(r?r.closing_new+r.closing_good+r.closing_fair:0);},0);
+                              const groupIssued = typeInfo.sizes.reduce((s,sz)=>{const r=detailDataMap[typeInfo.item_type+'|'+sz];return s+(r?r.issued_new+r.issued_good+r.issued_fair:0);},0);
+                              const groupReturned = typeInfo.sizes.reduce((s,sz)=>{const r=detailDataMap[typeInfo.item_type+'|'+sz];return s+(r?r.returned_new+r.returned_good+r.returned_fair:0);},0);
+                              const hdrBg = ti%2===0?'bg-slate-800 text-white':'bg-slate-700 text-white';
+                              return [
+                                <tr key={'hdr_'+typeInfo.item_type} className={hdrBg}>
+                                  <td className="px-3 py-1.5 font-black text-xs sticky left-0 z-10" style={{background:'inherit',minWidth:'80px'}}>{typeInfo.col_a}{typeInfo.col_c?' ('+typeInfo.col_c+')':''}</td>
+                                  <td className="px-2 py-1.5 font-black text-xs sticky z-10" style={{background:'inherit',left:'80px',minWidth:'55px'}}></td>
+                                  <td colSpan={17} className="px-2 py-1.5 text-xs font-bold opacity-80">
+                                    庫存 {groupClosing.toLocaleString()}{groupIssued>0?' · 領取 '+groupIssued.toLocaleString():''}{groupReturned>0?' · 繳回 '+groupReturned.toLocaleString():''}
+                                  </td>
+                                  <td className="px-2 py-1.5 text-center font-black text-xs bg-amber-50/20">{groupClosing.toLocaleString()}</td>
+                                </tr>,
+                                ...typeInfo.sizes.map((size, si) => {
+                                  const r = detailDataMap[typeInfo.item_type+'|'+size];
+                                  const total = r ? r.closing_new + r.closing_good + r.closing_fair : 0;
+                                  const rowBg = si%2===0?'':'bg-slate-50/50';
+                                  return <tr key={typeInfo.item_type+'_'+size} className={'hover:bg-blue-50/40 '+rowBg}>
+                                    <td className="px-3 py-1.5 border-b border-slate-100 sticky left-0 bg-white z-10" style={{minWidth:'80px'}}></td>
+                                    <td className="px-2 py-1.5 border-b border-slate-100 text-center font-bold text-xs text-slate-600 sticky bg-white z-10" style={{left:'80px',minWidth:'55px'}}>{size}</td>
+                                    {df6.map(f=>{
+                                      const bgMap = {opening:'',transfer_in:'bg-blue-50/30',transfer_out:'bg-purple-50/30',issued:'bg-orange-50/30',returned:'bg-green-50/30',closing:''};
+                                      const cellBg = bgMap[f]||'';
+                                      return dconds.map(c=>{
+                                        const fk = f+'_'+c;
+                                        const val = r ? r[fk] : 0;
+                                        const isEditable = r && dEditable.includes(f);
+                                        const editKey = r ? r.id+'_'+fk : '';
+                                        if (isEditable) {
+                                          return <td key={fk} className={'px-0 py-0 border-b border-slate-100 '+cellBg}>
+                                            <input type="number" value={invDetailEditing[editKey]!==undefined ? invDetailEditing[editKey] : (val||'')}
+                                              onChange={e=>handleDetailChange(r.id, fk, e.target.value)}
+                                              onBlur={()=>handleDetailSave(r.id, fk)}
+                                              onKeyDown={e=>handleDetailKeyDown(e,r.id,fk)}
+                                              className="w-full text-center text-xs py-1.5 bg-transparent outline-none font-bold focus:bg-white focus:ring-1 focus:ring-blue-300 rounded" style={{minWidth:'38px'}}
+                                              placeholder="-"/>
+                                          </td>;
+                                        }
+                                        const isClosing = f==='closing';
+                                        const isOpening = f==='opening';
+                                        return <td key={fk} className={'px-1 py-1.5 border-b border-slate-100 text-center text-xs '+(isClosing?'font-black text-slate-700':isOpening?'text-slate-400':'text-slate-400')+' '+cellBg}>{dv(val)}</td>;
+                                      });
+                                    })}
+                                    <td className={'px-2 py-1.5 border-b border-slate-100 text-center font-black text-sm bg-amber-50/50 '+(total===0?'text-red-400':total<=5?'text-orange-500':'text-slate-800')}>{total===0?'0':total.toLocaleString()}</td>
+                                  </tr>;
+                                })
+                              ];
+                            })}
+                            {/* 總計行 */}
+                            <tr className="bg-slate-900 text-white">
+                              <td className="px-3 py-2.5 font-black text-sm sticky left-0 z-10" style={{background:'inherit',minWidth:'80px'}}>總計</td>
+                              <td className="px-2 py-2.5 sticky z-10" style={{background:'inherit',left:'80px',minWidth:'55px'}}></td>
+                              {df6.map(f=>dconds.map(c=>{
+                                const fk=f+'_'+c;
+                                const val = invDetailData.reduce((s,r)=>s+(r[fk]||0),0);
+                                return <td key={fk} className="px-1 py-2 text-center text-xs font-bold">{dv(val)}</td>;
+                              }))}
+                              <td className="px-2 py-2 text-center font-black text-sm bg-amber-500/30">{totalClosing.toLocaleString()}</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : invDetailPeriod ? (
+                    <div className="bg-white rounded-3xl border shadow-sm p-8 text-center text-slate-300 text-sm">尚無資料，請匯入 Excel 或初始化月份</div>
+                  ) : (
+                    <div className="bg-white rounded-3xl border shadow-sm p-8 text-center text-slate-300 text-sm">請選擇月份</div>
+                  )}
+                </div>) : (<>
+
+                {/* ===== 其他據點：原格式 ===== */}
+                <button onClick={()=>{setUniformShowAddInv(!uniformShowAddInv);if(!uniformShowAddInv)setUniformAddInv({location:invLoc,item_type:'shirt_long',size:'M',quantity:0});}} className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-black">{uniformShowAddInv?'收起':'+ 新增庫存'}</button>
+                {uniformShowAddInv && (
+                  <div className="bg-white rounded-3xl border shadow-sm p-4 space-y-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-sm font-black text-slate-400">據點</label>
+                        <select value={ai.location} onChange={e=>setUniformAddInv({...ai,location:e.target.value})} className="w-full p-2.5 bg-slate-50 rounded-xl text-sm font-bold outline-none">{locations.map(l=><option key={l} value={l}>{l}</option>)}</select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-sm font-black text-slate-400">品類</label>
+                        <select value={ai.item_type} onChange={e=>setUniformAddInv({...ai,item_type:e.target.value,size:getSizesForType(e.target.value)[0]||'M'})} className="w-full p-2.5 bg-slate-50 rounded-xl text-sm font-bold outline-none">{itemTypes.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-sm font-black text-slate-400">尺寸</label>
+                        <select value={ai.size} onChange={e=>setUniformAddInv({...ai,size:e.target.value})} className="w-full p-2.5 bg-slate-50 rounded-xl text-sm font-bold outline-none">{getSizesForType(ai.item_type).map(s=><option key={s} value={s}>{s}</option>)}</select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-sm font-black text-slate-400">數量</label>
+                        <input type="number" value={ai.quantity} onChange={e=>setUniformAddInv({...ai,quantity:parseInt(e.target.value)||0})} className="w-full p-2.5 bg-slate-50 rounded-xl text-sm font-bold outline-none"/>
+                      </div>
+                    </div>
+                    <button onClick={async()=>{await api.createInventory(ai.location,ai.item_type,ai.size,ai.quantity);reloadInv();setUniformShowAddInv(false);alert('庫存已新增');}} className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-black">確認新增</button>
+                  </div>
+                )}
+
+                {grouped[invLoc] ? (()=>{const types=grouped[invLoc]; return (
+                  <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
+                    {Object.entries(types).map(([type, items])=>{
+                      const typeTotal = items.reduce((s,i)=>s+i.quantity,0);
+                      return (
+                      <div key={type} className="border-b last:border-b-0">
+                        <div className="px-6 py-2.5 bg-slate-50 text-sm font-black text-slate-600 flex items-center justify-between">
+                          <span>{itemTypeLabels[type]||type}</span>
+                          <span className="text-xs font-bold text-slate-400">小計 {typeTotal}</span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm">
+                            <thead><tr className="text-xs text-slate-400">
+                              <th className="px-4 py-2 text-left font-bold">尺寸</th>
+                              <th className="px-4 py-2 text-center font-bold">庫存</th>
+                              <th className="px-4 py-2 text-right font-bold">操作</th>
+                            </tr></thead>
+                            <tbody>{items.sort((a,b)=>{const o=getSizesForType(type);return o.indexOf(a.size)-o.indexOf(b.size);}).map(inv=>(
+                              <tr key={inv.id} className="border-t border-slate-100 hover:bg-slate-50">
+                                <td className="px-4 py-2.5 font-black text-slate-700">{inv.size}</td>
+                                <td className="px-4 py-2.5 text-center">
+                                  <span className={'inline-block min-w-[2.5rem] px-2 py-0.5 rounded-lg text-center font-black text-sm '+(inv.quantity<=0?'bg-red-50 text-red-500':inv.quantity<=5?'bg-amber-50 text-amber-600':'bg-slate-100 text-slate-700')}>{inv.quantity}</span>
+                                </td>
+                                <td className="px-4 py-2.5 text-right space-x-2">
+                                  <button onClick={async()=>{const q=prompt('調整數量（正=入庫 負=出庫）:');if(!q)return;const n=parseInt(q);if(isNaN(n))return;const r=prompt('原因:')||'';await api.adjustInventory(inv.id,n,r,empInfo.name);reloadInv();}} className="text-xs text-blue-500 font-bold hover:underline">調整</button>
+                                  <button onClick={async()=>{if(uniformInvLogId===inv.id){setUniformInvLogId(null);setUniformInvLogs([]);return;}setUniformInvLogId(inv.id);const logs=await api.getInventoryLogs(inv.id);setUniformInvLogs(logs);}} className="text-xs text-slate-400 font-bold hover:underline">{uniformInvLogId===inv.id?'收起':'紀錄'}</button>
+                                </td>
+                              </tr>
+                            ))}</tbody>
+                          </table>
+                        </div>
+                        {/* 異動紀錄 */}
+                        {items.some(inv=>uniformInvLogId===inv.id) && uniformInvLogs.length>0 && (
+                          <div className="px-6 py-3 bg-blue-50 border-t">
+                            <div className="text-xs font-black text-blue-700 mb-2">異動紀錄</div>
+                            <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                              {uniformInvLogs.map(l=>(
+                                <div key={l.id} className="flex items-center gap-3 text-xs">
+                                  <span className="text-slate-400 shrink-0">{l.created_at?.slice(0,16)}</span>
+                                  <span className={'font-black shrink-0 '+(l.change_qty>0?'text-green-600':'text-red-500')}>{l.change_qty>0?'+':''}{l.change_qty}</span>
+                                  <span className="text-slate-600 truncate">{l.reason}</span>
+                                  <span className="text-slate-400 shrink-0">{l.operator}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      );
+                    })}
+                  </div>
+                );})() : <div className="bg-white rounded-3xl border shadow-sm p-8 text-center text-slate-300 text-sm">尚未建立庫存資料</div>}
+                </>)}
+              </div>;
+            })()}
 
             {/* 採購預警 */}
             {uniformAdminTab==='alerts' && (
