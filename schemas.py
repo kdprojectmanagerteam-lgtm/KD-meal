@@ -240,20 +240,37 @@ class UniformApplicationOut(BaseModel):
     outerwear_type: str
     outerwear_qty: int
     status: str
+    reason: str | None = None
+    reason_other: str | None = None
+    condition_level: str | None = None
+    applied_by: str | None = None
+    confirmed_qty: int | None = None
+    frozen_qty: int | None = None
     approved_by: str | None = None
     shipped_by: str | None = None
     received_at: str | None = None
     remarks: str | None = None
     created_at: str | None = None
+    uniform_items: str | None = None
+    updated_at: str | None = None
+    updated_by: str | None = None
 
     model_config = {"from_attributes": True, "serialize_default": True}
 
 
 class UniformApplicationUpdate(BaseModel):
     status: str | None = None
+    reason: str | None = None
+    reason_other: str | None = None
+    condition_level: str | None = None
+    applied_by: str | None = None
+    confirmed_qty: int | None = None
+    frozen_qty: int | None = None
     approved_by: str | None = None
     shipped_by: str | None = None
     remarks: str | None = None
+    uniform_items: str | None = None
+    updated_by: str | None = None
 
 
 class UniformInventoryOut(BaseModel):

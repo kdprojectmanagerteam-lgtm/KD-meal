@@ -151,6 +151,25 @@ try:
         if "notified" not in ma_columns:
             conn.execute(text("ALTER TABLE meeting_attendees ADD COLUMN notified INTEGER NOT NULL DEFAULT 0"))
             conn.commit()
+        # uniform_applications 新增欄位
+        try:
+            ua_columns = [c["name"] for c in inspect(engine).get_columns("uniform_applications")]
+            for col, ddl in [
+                ("reason", "VARCHAR(50)"),
+                ("reason_other", "VARCHAR(200)"),
+                ("condition_level", "VARCHAR(20)"),
+                ("applied_by", "VARCHAR(50)"),
+                ("confirmed_qty", "INTEGER"),
+                ("frozen_qty", "INTEGER"),
+                ("updated_at", "VARCHAR(50)"),
+                ("updated_by", "VARCHAR(50)"),
+                ("uniform_items", "TEXT"),
+            ]:
+                if col not in ua_columns:
+                    conn.execute(text(f"ALTER TABLE uniform_applications ADD COLUMN {col} {ddl}"))
+                    conn.commit()
+        except Exception:
+            pass
 except Exception as e:
     logging.warning(f"Migration skipped or failed: {e}")
 logging.info("[STARTUP] migration done")
@@ -3724,11 +3743,13 @@ def ship_and_deduct_inventory(app_id: int, req: ShipRequest, db: Session = Depen
     obj = db.query(UniformApplication).filter(UniformApplication.id == app_id).first()
     if not obj:
         raise HTTPException(status_code=404, detail="申請單不存在")
-    if obj.status != 'approved':
-        raise HTTPException(status_code=400, detail="只有已核准的申請單可以出貨")
+    if obj.status not in ('approved', 'confirmed', 'picking'):
+        raise HTTPException(status_code=400, detail="只有已確認或撿貨中的申請單可以出貨")
     now = datetime.now(TW_TZ)
     obj.status = 'shipped'
     obj.shipped_by = req.shipped_by
+    obj.updated_at = now.strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    obj.updated_by = req.shipped_by
 
     # 自動扣庫存
     type_prefix = 'shirt' if obj.uniform_type == 'A_shirt' else 'polo'
@@ -3766,14 +3787,15 @@ def update_uniform_application(app_id: int, data: UniformApplicationUpdate, db: 
     obj = db.query(UniformApplication).filter(UniformApplication.id == app_id).first()
     if not obj:
         raise HTTPException(status_code=404, detail="申請單不存在")
-    if data.status is not None:
-        obj.status = data.status
-    if data.approved_by is not None:
-        obj.approved_by = data.approved_by
-    if data.shipped_by is not None:
-        obj.shipped_by = data.shipped_by
-    if data.remarks is not None:
-        obj.remarks = data.remarks
+    now = datetime.now(TW_TZ)
+    for field in ['status', 'reason', 'reason_other', 'condition_level', 'applied_by',
+                   'confirmed_qty', 'frozen_qty', 'approved_by', 'shipped_by', 'remarks', 'uniform_items']:
+        val = getattr(data, field, None)
+        if val is not None:
+            setattr(obj, field, val)
+    obj.updated_at = now.strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    if data.updated_by is not None:
+        obj.updated_by = data.updated_by
     db.commit()
     db.refresh(obj)
     return obj
@@ -3962,6 +3984,33 @@ def get_inv_detail(location: str, period: str, db: Session = Depends(get_db)):
             size_order[(t[0], s)] = j
     rows.sort(key=lambda r: (type_order.get(r.item_type, 999), size_order.get((r.item_type, r.size), 999)))
     return rows
+
+
+@app.get("/api/uniform/inv-detail/stock-summary")
+def get_inv_detail_stock_summary(db: Session = Depends(get_db)):
+    """取得所有據點最新期間的庫存摘要，按新舊程度拆行"""
+    from sqlalchemy import func
+    # 找每個據點的最新 period
+    sub = db.query(
+        UniformInventoryDetail.location,
+        func.max(UniformInventoryDetail.period).label('max_period'),
+    ).group_by(UniformInventoryDetail.location).subquery()
+    rows = db.query(UniformInventoryDetail).join(
+        sub,
+        (UniformInventoryDetail.location == sub.c.location) &
+        (UniformInventoryDetail.period == sub.c.max_period),
+    ).filter(UniformInventoryDetail.location != '大陸').all()
+    result = []
+    conditions = [('全新', 'closing_new'), ('8~9成新', 'closing_good'), ('半新', 'closing_fair')]
+    for r in rows:
+        for cond_label, cond_field in conditions:
+            qty = getattr(r, cond_field, 0) or 0
+            result.append({
+                'location': r.location, 'period': r.period,
+                'item_type': r.item_type, 'size': r.size,
+                'condition_level': cond_label, 'stock_qty': qty,
+            })
+    return result
 
 
 @app.get("/api/uniform/inv-detail/periods")

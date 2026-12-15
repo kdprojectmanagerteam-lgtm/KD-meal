@@ -229,11 +229,20 @@ class UniformApplication(Base):
     outerwear_type = Column(String(20), nullable=False)     # blazer / jacket
     outerwear_qty = Column(Integer, nullable=False, default=0)
     status = Column(String(20), nullable=False, default='pending')
+    reason = Column(String(50), nullable=True)            # 需求說明：新人滿月/自主更換/其他...
+    reason_other = Column(String(200), nullable=True)     # 其他原因說明
+    condition_level = Column(String(20), nullable=True)    # 新舊程度：全新/半新
+    applied_by = Column(String(50), nullable=True)        # 申請人(訂單處理人)
+    confirmed_qty = Column(Integer, nullable=True)        # 確認出貨數量
+    frozen_qty = Column(Integer, nullable=True)           # 凍結中(檢貨)
     approved_by = Column(String(50), nullable=True)
     shipped_by = Column(String(50), nullable=True)
     received_at = Column(String(50), nullable=True)
     remarks = Column(String(500), nullable=True)
     created_at = Column(String(50), nullable=True)
+    uniform_items = Column(Text, nullable=True)             # JSON: 領用制服明細 [{name,condition_level,item_category,frozen_qty,stock_qty,remarks}]
+    updated_at = Column(String(50), nullable=True)        # 最後異動時間
+    updated_by = Column(String(50), nullable=True)        # 最後編輯人
 
 
 class UniformInventory(Base):

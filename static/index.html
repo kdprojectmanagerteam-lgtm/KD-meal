@@ -119,6 +119,7 @@ const api = {
   deleteUniformRole: (id) => request('/uniform/roles/' + id, { method: 'DELETE' }),
   getEmpLocation: (empId) => request('/uniform/emp-location?emp_id='+encodeURIComponent(empId)),
   // 庫存明細 (大陸)
+  getInvDetailStockSummary: () => request('/uniform/inv-detail/stock-summary'),
   getInvDetail: (loc, period) => request('/uniform/inv-detail?location='+encodeURIComponent(loc)+'&period='+period),
   getInvDetailPeriods: (loc) => request('/uniform/inv-detail/periods?location='+encodeURIComponent(loc)),
   initInvDetailPeriod: (loc, period) => request('/uniform/inv-detail/init-period?location='+encodeURIComponent(loc)+'&period='+period, { method: 'POST' }),
@@ -192,6 +193,12 @@ const App = () => {
   const [uniformNewLoc, setUniformNewLoc] = useState('');
   const [uniformEditRole, setUniformEditRole] = useState(null); // {id, role, location}
   const [uniformAdminSearch, setUniformAdminSearch] = useState('');
+  const [uniformPickerApp, setUniformPickerApp] = useState(null);  // 目前開啟 picker 的申請
+  const [uniformPickerItems, setUniformPickerItems] = useState([]); // picker 中勾選的品項
+  const [uniformPickerSearch, setUniformPickerSearch] = useState('');
+  const [uniformPickerCondFilter, setUniformPickerCondFilter] = useState(''); // 新舊篩選
+  const [uniformPickerCatFilter, setUniformPickerCatFilter] = useState('');   // 貨品類型篩選
+  const [uniformStockSummary, setUniformStockSummary] = useState([]); // 庫存明細摘要（含新舊程度）
   const [invDetailData, setInvDetailData] = useState([]);
   const [invDetailPeriod, setInvDetailPeriod] = useState('');
   const [invDetailPeriods, setInvDetailPeriods] = useState([]);
@@ -614,8 +621,9 @@ const App = () => {
   useEffect(() => {
     if (!loggedIn || activeZone !== 'uniform' || uniformTab !== 'admin') return;
     const locFilter = uniformRole==='local_admin' && uniformLocation ? uniformLocation : null;
-    if (['applications','shipping','history_all','shortage','overview'].includes(uniformAdminTab)) api.getUniformApps({location:locFilter}).then(setUniformAllApps).catch(()=>{});
-    if (['inventory','overview','shipping','shortage'].includes(uniformAdminTab)) api.getUniformInventory({location:locFilter,include_hq:locFilter?'true':''}).then(setUniformInventory).catch(()=>{});
+    if (['applications','shipping','receiving','history_all','shortage','overview'].includes(uniformAdminTab)) api.getUniformApps({location:locFilter}).then(setUniformAllApps).catch(()=>{});
+    if (['applications'].includes(uniformAdminTab)) { api.getUniformInventory({}).then(setUniformInventory).catch(()=>{}); api.getInvDetailStockSummary().then(setUniformStockSummary).catch(()=>{}); }
+    else if (['inventory','overview','shipping','shortage'].includes(uniformAdminTab)) api.getUniformInventory({location:locFilter,include_hq:locFilter?'true':''}).then(setUniformInventory).catch(()=>{});
     if (uniformAdminTab === 'alerts') api.getPurchaseAlert().then(setUniformAlerts).catch(()=>{});
     if (uniformAdminTab === 'permissions') api.getUniformRoles().then(setUniformAllRoles).catch(()=>{});
     if (uniformAdminTab === 'inv-detail') {
@@ -5501,7 +5509,42 @@ const App = () => {
           });
           return {code:best.size_code, label:best.size_label};
         };
-        const statusMap = {pending:{label:'待審核',color:'yellow'},approved:{label:'已核准',color:'blue'},shipped:{label:'已出貨',color:'purple'},received:{label:'已簽收',color:'green'}};
+        const statusMap = {pending:{label:'需求填單',color:'yellow'},picking:{label:'撿貨中',color:'indigo'},confirming:{label:'待確認',color:'orange'},shipped:{label:'已發貨',color:'purple'},received:{label:'已簽收',color:'green'},confirmed:{label:'需求完成',color:'blue'},approved:{label:'需求完成',color:'blue'},cancelled:{label:'取消',color:'red'}};
+        // 統一貨品名稱格式
+        const uniformItemName = (gender, itemType, size) => {
+          const g = gender==='male'||gender==='男' ? '男' : '女';
+          if(itemType==='shirt_short') return g+'"短"襯衫-'+size+'號';
+          if(itemType==='shirt_long') return g+'"長"襯衫-'+size+'號';
+          if(itemType==='polo_short') return g+'"短"POLO衫-'+size+'號';
+          if(itemType==='polo_long') return g+'"長"POLO衫-'+size+'號';
+          if(itemType==='blazer_f') return '女西裝外套-'+size+'號';
+          if(itemType==='blazer_m') return '男制服外套-'+size+'號';
+          if(itemType==='blazer') return g+'西裝外套-'+size+'號';
+          if(itemType==='jacket') return g+'工作夾克-'+size+'號';
+          return g+itemType+'-'+size+'號';
+        };
+        // 從庫存明細的中文 item_type + size 轉成統一顯示名稱
+        const uniformDetailToName = (dbType, dbSize) => {
+          const sz = dbSize.replace(/號|号/g,'');
+          if(/女.*短袖/.test(dbType)) return '女"短"襯衫-'+sz+'號';
+          if(/女.*長袖|女.*长袖/.test(dbType)) return '女"長"襯衫-'+sz+'號';
+          if(/女.*外套/.test(dbType)) return '女西裝外套-'+sz+'號';
+          if(/男.*短袖/.test(dbType)) return '男"短"襯衫-'+sz+'號';
+          if(/男.*長袖|男.*长袖/.test(dbType)) return '男"長"襯衫-'+sz+'號';
+          if(/男.*外套/.test(dbType)) return '男制服外套-'+sz+'號';
+          if(/POLO.*短/.test(dbType)) return '"短"POLO衫-'+sz+'號';
+          if(/POLO.*長|POLO.*长/.test(dbType)) return '"長"POLO衫-'+sz+'號';
+          if(/夾克|夹克/.test(dbType)) return '工作夾克-'+sz+'號';
+          if(/工作褲|工作裤/.test(dbType)) return '工作褲-'+sz+'號';
+          return dbType+'-'+dbSize;
+        };
+        const uniformItemCategory = (gender, itemType) => {
+          const g = gender==='male'||gender==='男' ? '男' : '女';
+          if(itemType.startsWith('shirt')||itemType.startsWith('polo')) return g+'上衣';
+          return g+'外套';
+        };
+        const uniformReasons = ['新人滿月','新人半年','海外新人滿月','海外新人半年','自主更換','定期更換','大陸經銷商需求','其他'];
+        const uniformConditions = ['全新','8~9成新','半新'];
         const handleUniformSubmit = async () => {
           if (uniformSubmitting) return;
           const total = uf.longSleeveQty + uf.shortSleeveQty;
@@ -5543,6 +5586,7 @@ const App = () => {
                 {id:'_divider',label:'── 管理後台 ──'},
                 {id:'applications',label:'申請清單'},
                 {id:'shipping',label:'出貨管理'},
+                {id:'receiving',label:'發貨簽收'},
                 {id:'inventory',label:'庫存管理'},{id:'shortage',label:'缺貨調撥'},
                 {id:'alerts',label:'採購預警'},
                 {id:'overview',label:'據點總覽'},
@@ -5552,7 +5596,7 @@ const App = () => {
             ].map(t=>(
               t.id==='_divider' ? <div key={t.id} className="text-xs font-black text-slate-400 text-center py-2">{t.label}</div> :
               <button key={t.id} onClick={()=>{
-                const adminIds=['applications','history_all','shipping','inventory','shortage','alerts','overview','permissions'];
+                const adminIds=['applications','history_all','shipping','receiving','inventory','shortage','alerts','overview','permissions'];
                 if(adminIds.includes(t.id)){setUniformTab('admin');setUniformAdminTab(t.id);}
                 else{setUniformTab(t.id);if(t.id==='apply')setUniformStep(1);}
               }} className={'w-full text-left px-4 py-3 rounded-xl text-sm font-black transition-all relative '+((uniformTab===t.id||(uniformTab==='admin'&&uniformAdminTab===t.id))?'bg-blue-900 text-white shadow':'bg-white text-slate-700 hover:text-slate-900 border')}>{t.label}{t.id==='receive' && uniformApps.filter(a=>a.status==='shipped').length>0 && <span className="absolute top-2 right-2 w-5 h-5 bg-red-500 text-white text-xs font-black rounded-full flex items-center justify-center">{uniformApps.filter(a=>a.status==='shipped').length}</span>}</button>
@@ -5802,6 +5846,7 @@ const App = () => {
             const adminTabs = [
               {id:'applications',label:'申請清單'},
               {id:'shipping',label:'出貨管理'},
+              {id:'receiving',label:'發貨簽收'},
               {id:'inventory',label:'庫存管理'},{id:'shortage',label:'缺貨調撥'},
               {id:'alerts',label:'採購預警'},
               {id:'overview',label:'據點總覽'},
@@ -5812,46 +5857,258 @@ const App = () => {
             return <>
 
             {/* 申請清單 */}
-            {uniformAdminTab==='applications' && (
+            {uniformAdminTab==='applications' && (<>
               <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
                 <div className="px-6 py-3 bg-slate-50 border-b font-black text-sm text-slate-700 flex justify-between items-center">
-                  <span>所有申請 All Applications ({uniformAllApps.length})</span>
+                  <span>所有申請 ({uniformAllApps.length})</span>
                 </div>
-                <div className="divide-y">
-                  {uniformAllApps.map(a=>{
-                    const st = statusMap[a.status]||{label:a.status,color:'slate'};
-                    return (
-                      <div key={a.id} className="p-4 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <span className="text-sm font-black text-slate-700">{a.emp_name}</span>
-                            <span className="text-xs text-slate-400 ml-2">{a.emp_id} | {a.location}</span>
-                          </div>
-                          <span className={'px-2.5 py-1 rounded-full text-xs font-black bg-'+st.color+'-50 text-'+st.color+'-700'}>{st.label}</span>
-                        </div>
-                        <div className="text-sm text-slate-600">
-                          {a.uniform_type==='A_shirt'?'A 襯衫':'B POLO衫'} | 尺寸 {a.selected_size} | 長袖 {a.long_sleeve_qty} + 短袖 {a.short_sleeve_qty} | {a.outerwear_type==='blazer'?'西裝外套×1':'夾克×2'}
-                        </div>
-                        <div className="text-xs text-slate-400">
-                          {a.gender==='male'?'男':'女'} | {a.height}cm / {a.weight}kg | 推薦 {a.recommended_size} | 申請 {a.created_at?.slice(0,10)}
-                          {a.remarks && <span className="text-orange-500 ml-2">備註：{a.remarks}</span>}
-                        </div>
-                        <div className="flex gap-2 pt-1">
-                          {a.status==='pending' && <>
-                            <button onClick={async()=>{if(!confirm('核准 '+a.emp_name+' 的申請？'))return;await api.updateUniformApp(a.id,{status:'approved',approved_by:empInfo.name});reloadApps();}} className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-black">核准 Approve</button>
-                            <button onClick={async()=>{const r=prompt('駁回原因 Reject reason:');if(r===null)return;await api.updateUniformApp(a.id,{status:'rejected',remarks:r});reloadApps();}} className="px-3 py-1.5 bg-red-50 text-red-500 rounded-lg text-xs font-black">駁回 Reject</button>
-                          </>}
-                          {a.status==='approved' && <button onClick={async()=>{if(!confirm('標記 '+a.emp_name+' 已出貨？'))return;await api.shipAndDeduct(a.id,empInfo.name);reloadApps();reloadInv();}} className="px-3 py-1.5 bg-purple-600 text-white rounded-lg text-xs font-black">標記已出貨 Ship</button>}
-                          {a.status==='shipped' && <span className="text-xs text-purple-500 font-bold">等待簽收中</span>}
-                          {a.status==='received' && <span className="text-xs text-green-600 font-bold">已簽收 {a.received_at?.slice(0,10)}</span>}
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div style={{overflowX:'auto'}}>
+                  <table className="w-full text-sm" style={{borderCollapse:'separate',borderSpacing:0,minWidth:900}}>
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-600 text-xs">
+                        <th className="px-3 py-2.5 text-left font-black sticky left-0 bg-slate-50" style={{zIndex:2,boxShadow:'2px 0 4px rgba(0,0,0,0.06)'}}>撿貨狀態</th>
+                        <th className="px-3 py-2.5 text-left font-black">需求說明</th>
+                        <th className="px-3 py-2.5 text-left font-black">下單日期</th>
+                        <th className="px-3 py-2.5 text-left font-black">領用人</th>
+                        <th className="px-3 py-2.5 text-left font-black">領用制服</th>
+                        <th className="px-3 py-2.5 text-center font-black">數量</th>
+                        <th className="px-3 py-2.5 text-left font-black">收貨地點</th>
+                        <th className="px-3 py-2.5 text-left font-black">申請人</th>
+                        <th className="px-3 py-2.5 text-left font-black">備註</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {uniformAllApps.map(a=>{
+                        const st = statusMap[a.status]||{label:a.status,color:'slate'};
+                        const parsedItems = a.uniform_items ? (()=>{try{return JSON.parse(a.uniform_items)}catch(e){return []}})() : [];
+                        const totalQty = parsedItems.length > 0 ? parsedItems.reduce((s,it)=>s+(it.qty||1),0) : (a.long_sleeve_qty + a.short_sleeve_qty + a.outerwear_qty);
+                        const updateField = async(field, value)=>{
+                          await api.updateUniformApp(a.id,{[field]:value,updated_by:empInfo.name});
+                          reloadApps();
+                        };
+                        // 從舊欄位組合顯示用 label
+                        const legacyItems = [];
+                        if(!a.uniform_items){
+                          const tp = a.uniform_type==='A_shirt'?'shirt':'polo';
+                          if(a.long_sleeve_qty>0) legacyItems.push(uniformItemName(a.gender,tp+'_long',a.selected_size));
+                          if(a.short_sleeve_qty>0) legacyItems.push(uniformItemName(a.gender,tp+'_short',a.selected_size));
+                          if(a.outerwear_qty>0) legacyItems.push(uniformItemName(a.gender,a.outerwear_type,a.selected_size));
+                        }
+                        return (
+                          <tr key={a.id} className="hover:bg-slate-50/50">
+                            <td className="px-3 py-2.5 sticky left-0 bg-white" style={{zIndex:1,boxShadow:'2px 0 4px rgba(0,0,0,0.06)'}}>
+                              <select value={a.status} onChange={e=>updateField('status',e.target.value)}
+                                className={'text-xs font-black rounded-lg px-2 py-1 border-0 bg-'+st.color+'-50 text-'+st.color+'-700'}
+                                style={{minWidth:80}}>
+                                {Object.entries(statusMap).filter(([k])=>k!=='approved').map(([k,v])=><option key={k} value={k}>{v.label}</option>)}
+                              </select>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <select value={a.reason||''} onChange={e=>updateField('reason',e.target.value)}
+                                className="text-xs border rounded px-1.5 py-1" style={{minWidth:90}}>
+                                <option value="">--</option>
+                                {uniformReasons.map(r=><option key={r} value={r}>{r}</option>)}
+                              </select>
+                              {a.reason==='其他' && <input value={a.reason_other||''} placeholder="原因"
+                                onBlur={e=>{ if(e.target.value!==(a.reason_other||'')) updateField('reason_other',e.target.value); }}
+                                onKeyDown={e=>{ if(e.key==='Enter') e.target.blur(); }}
+                                className="text-xs border rounded px-1.5 py-1 mt-1 w-full" />}
+                            </td>
+                            <td className="px-3 py-2.5 text-xs text-slate-600 whitespace-nowrap">{a.created_at?.slice(0,10)}</td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              <span className="text-sm font-black text-slate-700">{a.emp_name}</span>
+                            </td>
+                            <td className="px-3 py-2.5" style={{minWidth:200}}>
+                              <div className="flex flex-wrap gap-1 items-center">
+                                {parsedItems.length > 0 ? parsedItems.map((it,i)=>(
+                                  <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 text-blue-700 rounded text-xs font-bold">
+                                    {it.name}-{it.condition_level||'全新'}
+                                    <button onClick={async()=>{const newItems=parsedItems.filter((_,j)=>j!==i);await updateField('uniform_items',JSON.stringify(newItems));}} className="text-blue-400 hover:text-red-500 ml-0.5">×</button>
+                                  </span>
+                                )) : legacyItems.map((it,i)=>(
+                                  <span key={i} className="inline-flex items-center px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-xs">{it}</span>
+                                ))}
+                                <button onClick={async()=>{
+                                  if(uniformStockSummary.length===0){ try{ const ss = await api.getInvDetailStockSummary(); setUniformStockSummary(ss); }catch(e){} }
+                                  setUniformPickerApp(a);
+                                  if(parsedItems.length>0){
+                                    setUniformPickerItems([...parsedItems]);
+                                  } else {
+                                    // 從舊欄位自動產生預勾選項目
+                                    const tp = a.uniform_type==='A_shirt'?'shirt':'polo';
+                                    const preItems = [];
+                                    if(a.long_sleeve_qty>0) preItems.push({name:uniformItemName(a.gender,tp+'_long',a.selected_size), condition_level:'全新', item_category:uniformItemCategory(a.gender,tp+'_long'), frozen_qty:0, stock_qty:0, remarks:'', qty:a.long_sleeve_qty, item_type:tp+'_long', size:a.selected_size});
+                                    if(a.short_sleeve_qty>0) preItems.push({name:uniformItemName(a.gender,tp+'_short',a.selected_size), condition_level:'全新', item_category:uniformItemCategory(a.gender,tp+'_short'), frozen_qty:0, stock_qty:0, remarks:'', qty:a.short_sleeve_qty, item_type:tp+'_short', size:a.selected_size});
+                                    if(a.outerwear_qty>0) preItems.push({name:uniformItemName(a.gender,a.outerwear_type,a.selected_size), condition_level:'全新', item_category:uniformItemCategory(a.gender,a.outerwear_type), frozen_qty:0, stock_qty:0, remarks:'', qty:a.outerwear_qty, item_type:a.outerwear_type, size:a.selected_size});
+                                    setUniformPickerItems(preItems);
+                                  }
+                                  setUniformPickerSearch('');
+                                  setUniformPickerCondFilter('');
+                                  setUniformPickerCatFilter('');
+                                }} className="inline-flex items-center px-1.5 py-0.5 bg-blue-100 text-blue-600 rounded text-xs font-black hover:bg-blue-200">編輯</button>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-center text-sm font-black">{totalQty}</td>
+                            <td className="px-3 py-2.5 text-xs text-slate-600">{a.location}</td>
+                            <td className="px-3 py-2.5">
+                              <input value={a.applied_by||''} placeholder=""
+                                onBlur={e=>{ if(e.target.value!==(a.applied_by||'')) updateField('applied_by',e.target.value); }}
+                                onKeyDown={e=>{ if(e.key==='Enter') e.target.blur(); }}
+                                className="text-xs border rounded px-1.5 py-1 w-16" />
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <input value={a.remarks||''} placeholder=""
+                                onBlur={e=>{ if(e.target.value!==(a.remarks||'')) updateField('remarks',e.target.value); }}
+                                onKeyDown={e=>{ if(e.key==='Enter') e.target.blur(); }}
+                                className="text-xs border rounded px-1.5 py-1 w-24" />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                   {uniformAllApps.length===0 && <div className="py-12 text-center text-slate-300 text-sm">暫無申請</div>}
                 </div>
               </div>
-            )}
+
+              {/* 領用制服選擇彈窗 */}
+              {uniformPickerApp && (()=>{
+                const app = uniformPickerApp;
+                // 從庫存明細（含新舊程度）建立品項列表
+                const invItems = uniformStockSummary.map(s=>{
+                  const name = uniformDetailToName(s.item_type, s.size);
+                  const cat = s.item_type.replace(/制服|生/g,'');
+                  return {
+                    key: s.location+'_'+s.item_type+'_'+s.size+'_'+s.condition_level,
+                    name, item_type: s.item_type, size: s.size,
+                    condition_level: s.condition_level,
+                    category: cat, stock_qty: s.stock_qty, location: s.location,
+                  };
+                });
+                // 勾選狀態
+                const itemKey = (it)=>it.name+'_'+it.condition_level;
+                // 排序：已選在最上面，其他按品項名→尺寸→新舊排列
+                const condOrder = {'全新':0,'8~9成新':1,'半新':2};
+                const letterSizeOrder = {'S':1,'M':2,'L':3,'XL':4,'2L':5,'2XL':5,'3L':6,'3XL':6,'4L':7,'4XL':7,'5L':8,'5XL':8};
+                const sizeToNum = (s)=>{ const clean=s.replace(/號|号/g,''); const n=parseInt(clean); if(!isNaN(n)) return n; return letterSizeOrder[clean]||999; };
+                const typeRank = (t)=>{
+                  if(/女.*短袖/.test(t)) return 1; if(/女.*長袖|女.*长袖/.test(t)) return 2; if(/女.*外套/.test(t)) return 3;
+                  if(/男.*短袖/.test(t)) return 4; if(/男.*長袖|男.*长袖/.test(t)) return 5; if(/男.*外套/.test(t)) return 6;
+                  if(/POLO/.test(t)) return 7; if(/夾克|夹克/.test(t)) return 8; if(/工作褲|工作裤/.test(t)) return 9;
+                  return 99;
+                };
+                invItems.sort((a,b)=>{
+                  const aChk = uniformPickerItems.some(p=>itemKey(p)===itemKey(a)) ? 0 : 1;
+                  const bChk = uniformPickerItems.some(p=>itemKey(p)===itemKey(b)) ? 0 : 1;
+                  if(aChk!==bChk) return aChk-bChk;
+                  const aR = typeRank(a.item_type); const bR = typeRank(b.item_type);
+                  if(aR!==bR) return aR-bR;
+                  const aSz = sizeToNum(a.size); const bSz = sizeToNum(b.size);
+                  if(aSz!==bSz) return aSz-bSz;
+                  return (condOrder[a.condition_level]||9)-(condOrder[b.condition_level]||9);
+                });
+                // 篩選
+                const kw = uniformPickerSearch.trim();
+                const condF = uniformPickerCondFilter;
+                const catF = uniformPickerCatFilter;
+                // 取得所有不重複的貨品類型
+                const allCategories = [...new Set(invItems.map(it=>it.category))].sort((a,b)=>a.localeCompare(b,'zh'));
+                const filtered = invItems.filter(it=>{
+                  if(kw && !it.name.includes(kw) && !it.category.includes(kw) && !it.condition_level.includes(kw)) return false;
+                  if(condF && it.condition_level!==condF) return false;
+                  if(catF && it.category!==catF) return false;
+                  return true;
+                });
+                const isChecked = (it)=>uniformPickerItems.some(p=>itemKey(p)===itemKey(it));
+                const toggleItem = (it)=>{
+                  if(isChecked(it)){
+                    setUniformPickerItems(uniformPickerItems.filter(p=>itemKey(p)!==itemKey(it)));
+                  } else {
+                    setUniformPickerItems([...uniformPickerItems, {name:it.name, condition_level:it.condition_level, item_category:it.category, frozen_qty:0, stock_qty:it.stock_qty, qty:1, item_type:it.item_type, size:it.size}]);
+                  }
+                };
+                const updatePickerItem = (idx, field, val)=>{
+                  const copy = [...uniformPickerItems];
+                  copy[idx] = {...copy[idx], [field]:val};
+                  setUniformPickerItems(copy);
+                };
+                const handleConfirm = async()=>{
+                  await api.updateUniformApp(app.id, {uniform_items: JSON.stringify(uniformPickerItems), updated_by: empInfo.name});
+                  setUniformPickerApp(null);
+                  reloadApps();
+                };
+                return (
+                  <div className="fixed inset-0 bg-black/40 flex items-center justify-center" style={{zIndex:9999}} onClick={()=>setUniformPickerApp(null)}>
+                    <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl flex flex-col" style={{height:'80vh'}} onClick={e=>e.stopPropagation()}>
+                      <div className="px-6 py-4 border-b bg-blue-600 rounded-t-2xl">
+                        <div className="text-white font-black text-sm">{app.created_at?.slice(0,10).replace(/-/g,'')}{app.emp_name}_領用制服</div>
+                        <div className="text-blue-100 text-xs mt-1">收貨地點：{app.location} | {app.gender==='male'?'男':'女'} | 尺寸 {app.selected_size}</div>
+                      </div>
+                      <div className="px-6 py-3 border-b flex flex-wrap items-center gap-2">
+                        <input value={uniformPickerSearch} onChange={e=>setUniformPickerSearch(e.target.value)}
+                          placeholder="搜尋品項" className="text-sm border rounded-lg px-3 py-1.5 flex-1 outline-none focus:border-blue-400" style={{minWidth:120}} />
+                        <select value={uniformPickerCondFilter} onChange={e=>setUniformPickerCondFilter(e.target.value)}
+                          className="text-xs border rounded-lg px-2 py-1.5">
+                          <option value="">新舊分類</option>
+                          <option value="全新">全新</option>
+                          <option value="8~9成新">8~9成新</option>
+                          <option value="半新">半新</option>
+                        </select>
+                        <select value={uniformPickerCatFilter} onChange={e=>setUniformPickerCatFilter(e.target.value)}
+                          className="text-xs border rounded-lg px-2 py-1.5">
+                          <option value="">貨品類型</option>
+                          {allCategories.map(c=><option key={c} value={c}>{c}</option>)}
+                        </select>
+                        <span className="text-xs text-slate-400">共{filtered.length}筆</span>
+                      </div>
+                      <div className="flex-1 overflow-y-auto" style={{minHeight:0}}>
+                        <table className="w-full text-sm">
+                          <thead className="bg-slate-50 sticky top-0" style={{zIndex:1}}>
+                            <tr className="text-xs text-slate-600">
+                              <th className="px-4 py-2 text-center w-10"></th>
+                              <th className="px-4 py-2 text-left font-black">貨品名稱</th>
+                              <th className="px-4 py-2 text-left font-black">新舊分類</th>
+                              <th className="px-4 py-2 text-left font-black">貨品類型</th>
+                              <th className="px-4 py-2 text-center font-black">凍結中(檢貨)</th>
+                              <th className="px-4 py-2 text-center font-black">現有庫存量</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y">
+                            {filtered.map(it=>{
+                              const checked = isChecked(it);
+                              const pidx = uniformPickerItems.findIndex(p=>itemKey(p)===itemKey(it));
+                              return (
+                                <tr key={it.key} className={'hover:bg-blue-50/50 cursor-pointer'+(checked?' bg-blue-50':'')} onClick={()=>toggleItem(it)}>
+                                  <td className="px-4 py-2 text-center">
+                                    <div className={'w-4 h-4 rounded border-2 flex items-center justify-center '+(checked?'bg-blue-600 border-blue-600':'border-slate-300')}>
+                                      {checked && <span className="text-white text-xs">✓</span>}
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-2 font-bold text-slate-700">{it.name}</td>
+                                  <td className="px-4 py-2 text-xs text-slate-700 font-bold">{it.condition_level}</td>
+                                  <td className="px-4 py-2 text-xs text-slate-600">{it.category}</td>
+                                  <td className="px-4 py-2 text-center" onClick={e=>e.stopPropagation()}>
+                                    {checked ? <input type="number" value={uniformPickerItems[pidx]?.frozen_qty||0} min="0"
+                                      onChange={e=>updatePickerItem(pidx,'frozen_qty',parseInt(e.target.value)||0)}
+                                      className="text-xs border rounded px-1 py-0.5 w-12 text-center" /> : <span className="text-xs text-slate-400">0</span>}
+                                  </td>
+                                  <td className="px-4 py-2 text-center font-bold">{it.stock_qty}</td>
+                                </tr>
+                              );
+                            })}
+                            {filtered.length===0 && <tr><td colSpan="6" className="py-8 text-center text-slate-300 text-sm">沒有符合的品項</td></tr>}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="px-6 py-4 border-t flex justify-end gap-3">
+                        <button onClick={handleConfirm} className="px-8 py-2 bg-blue-600 text-white rounded-lg font-black text-sm">確認</button>
+                        <button onClick={()=>setUniformPickerApp(null)} className="px-8 py-2 bg-slate-100 text-slate-600 rounded-lg font-black text-sm">取消</button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </>)}
 
             {/* 庫存管理 */}
             {uniformAdminTab==='inventory' && (()=>{
@@ -6242,85 +6499,186 @@ const App = () => {
 
             {/* 出貨管理 */}
             {uniformAdminTab==='shipping' && (()=>{
-              // 庫存查詢 helper
-              const getInvQty = (loc, itemType, size) => {
-                const inv = uniformInventory.find(i=>i.location===loc && i.item_type===itemType && i.size===size);
-                return inv ? inv.quantity : 0;
+              const confirmingApps = uniformAllApps.filter(a=>a.status==='confirming');
+              const shippingApps = uniformAllApps.filter(a=>['picking','shipped'].includes(a.status));
+              const renderShippingTable = (apps, emptyMsg)=>{
+                const updateField = async(id, field, value)=>{
+                  await api.updateUniformApp(id,{[field]:value,updated_by:empInfo.name});
+                  reloadApps();
+                };
+                return <div style={{overflowX:'auto'}}>
+                  <table className="w-full text-sm" style={{borderCollapse:'separate',borderSpacing:0,minWidth:900}}>
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-600 text-xs">
+                        <th className="px-3 py-2.5 text-left font-black sticky left-0 bg-slate-50" style={{zIndex:2,boxShadow:'2px 0 4px rgba(0,0,0,0.06)'}}>撿貨狀態</th>
+                        <th className="px-3 py-2.5 text-left font-black">需求說明</th>
+                        <th className="px-3 py-2.5 text-left font-black">下單日期</th>
+                        <th className="px-3 py-2.5 text-left font-black">領用人</th>
+                        <th className="px-3 py-2.5 text-left font-black">領用制服</th>
+                        <th className="px-3 py-2.5 text-center font-black">數量</th>
+                        <th className="px-3 py-2.5 text-left font-black">收貨地點</th>
+                        <th className="px-3 py-2.5 text-left font-black">申請人</th>
+                        <th className="px-3 py-2.5 text-left font-black">備註</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {apps.map(a=>{
+                        const st = statusMap[a.status]||{label:a.status,color:'slate'};
+                        const parsedItems = a.uniform_items ? (()=>{try{return JSON.parse(a.uniform_items)}catch(e){return []}})() : [];
+                        const totalQty = parsedItems.length > 0 ? parsedItems.reduce((s,it)=>s+(it.qty||1),0) : (a.long_sleeve_qty + a.short_sleeve_qty + a.outerwear_qty);
+                        const legacyItems = [];
+                        if(!a.uniform_items){
+                          const tp = a.uniform_type==='A_shirt'?'shirt':'polo';
+                          if(a.long_sleeve_qty>0) legacyItems.push(uniformItemName(a.gender,tp+'_long',a.selected_size));
+                          if(a.short_sleeve_qty>0) legacyItems.push(uniformItemName(a.gender,tp+'_short',a.selected_size));
+                          if(a.outerwear_qty>0) legacyItems.push(uniformItemName(a.gender,a.outerwear_type,a.selected_size));
+                        }
+                        return (
+                          <tr key={a.id} className="hover:bg-slate-50/50">
+                            <td className="px-3 py-2.5 sticky left-0 bg-white" style={{zIndex:1,boxShadow:'2px 0 4px rgba(0,0,0,0.06)'}}>
+                              <select value={a.status} onChange={e=>updateField(a.id,'status',e.target.value)}
+                                className={'text-xs font-black rounded-lg px-2 py-1 border-0 bg-'+st.color+'-50 text-'+st.color+'-700'}
+                                style={{minWidth:80}}>
+                                {Object.entries(statusMap).filter(([k])=>k!=='approved').map(([k,v])=><option key={k} value={k}>{v.label}</option>)}
+                              </select>
+                            </td>
+                            <td className="px-3 py-2.5 text-xs text-slate-600">{a.reason||'--'}{a.reason==='其他'&&a.reason_other?' ('+a.reason_other+')':''}</td>
+                            <td className="px-3 py-2.5 text-xs text-slate-600 whitespace-nowrap">{a.created_at?.slice(0,10)}</td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              <span className="text-sm font-black text-slate-700">{a.emp_name}</span>
+                            </td>
+                            <td className="px-3 py-2.5" style={{minWidth:200}}>
+                              <div className="flex flex-wrap gap-1">
+                                {parsedItems.length > 0 ? parsedItems.map((it,i)=>(
+                                  <span key={i} className="inline-flex items-center px-2 py-0.5 bg-blue-50 text-blue-700 rounded text-xs font-bold">
+                                    {it.name}-{it.condition_level||'全新'}
+                                  </span>
+                                )) : legacyItems.map((it,i)=>(
+                                  <span key={i} className="inline-flex items-center px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-xs">{it}</span>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-center text-sm font-black">{totalQty}</td>
+                            <td className="px-3 py-2.5 text-xs text-slate-600">{a.location}</td>
+                            <td className="px-3 py-2.5 text-xs text-slate-600">{a.applied_by||'--'}</td>
+                            <td className="px-3 py-2.5">
+                              <input value={a.remarks||''} placeholder=""
+                                onBlur={e=>{ if(e.target.value!==(a.remarks||'')) updateField(a.id,'remarks',e.target.value); }}
+                                onKeyDown={e=>{ if(e.key==='Enter') e.target.blur(); }}
+                                className="text-xs border rounded px-1.5 py-1 w-24" />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {apps.length===0 && <div className="py-8 text-center text-slate-300 text-sm">{emptyMsg}</div>}
+                </div>;
               };
-              const hasStock = (a) => {
-                const prefix = a.uniform_type==='A_shirt'?'shirt':'polo';
-                if (a.long_sleeve_qty > 0 && getInvQty(a.location, prefix+'_long', a.selected_size) < a.long_sleeve_qty) return false;
-                if (a.short_sleeve_qty > 0 && getInvQty(a.location, prefix+'_short', a.selected_size) < a.short_sleeve_qty) return false;
-                if (a.outerwear_qty > 0 && getInvQty(a.location, a.outerwear_type, a.selected_size) < a.outerwear_qty) return false;
-                return true;
-              };
-              const approved = uniformAllApps.filter(a=>a.status==='approved');
-              const inStock = approved.filter(a=>hasStock(a));
-              const outOfStock = approved.filter(a=>!hasStock(a));
               return <div className="space-y-4">
-              {/* 庫存不足提示 */}
-              {outOfStock.length>0 && (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-sm font-black text-amber-700">
-                  {outOfStock.length} 筆申請庫存不足，請至「缺貨調撥」處理
+                {/* 待確認區 - 填單人處理 */}
+                <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
+                  <div className="px-6 py-3 bg-orange-50 border-b font-black text-sm text-orange-700">
+                    待確認 — 填單人處理 ({confirmingApps.length})
+                  </div>
+                  {renderShippingTable(confirmingApps, '目前沒有待確認的申請')}
                 </div>
-              )}
-              {/* 待發貨（庫存足夠） */}
-              <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
-                <div className="px-6 py-3 bg-slate-50 border-b font-black text-sm text-slate-700">待發貨 Pending Shipment ({inStock.length})</div>
-                <div className="divide-y">
-                  {inStock.map(a=>(
-                    <div key={a.id} className="p-4 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <span className="text-sm font-black text-slate-700">{a.emp_name}</span>
-                          <span className="text-xs text-slate-400 ml-2">{a.emp_id} | {a.location}</span>
-                        </div>
-                        <span className="px-2.5 py-1 rounded-full text-xs font-black bg-blue-50 text-blue-700">已核准</span>
-                      </div>
-                      <div className="text-sm text-slate-600">
-                        {a.uniform_type==='A_shirt'?'襯衫':'POLO衫'} {a.selected_size} | 長袖 {a.long_sleeve_qty} + 短袖 {a.short_sleeve_qty} | {a.outerwear_type==='blazer'?'西裝外套×1':'夾克×2'}
-                      </div>
-                      <button onClick={async()=>{if(!confirm('標記 '+a.emp_name+' 已出貨？'))return;await api.shipAndDeduct(a.id,empInfo.name);reloadApps();reloadInv();}} className="px-3 py-1.5 bg-purple-600 text-white rounded-lg text-xs font-black">標記已出貨 Ship</button>
-                    </div>
-                  ))}
-                  {inStock.length===0 && <div className="py-8 text-center text-slate-300 text-sm">目前沒有待發貨的申請</div>}
+                {/* 撿貨/發貨區 - 生管處理 */}
+                <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
+                  <div className="px-6 py-3 bg-indigo-50 border-b font-black text-sm text-indigo-700">
+                    撿貨 / 發貨 — 生管處理 ({shippingApps.length})
+                  </div>
+                  {renderShippingTable(shippingApps, '目前沒有撿貨中或已發貨的申請')}
                 </div>
-              </div>
-              {/* 已出貨（等待簽收） */}
-              <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
-                <div className="px-6 py-3 bg-purple-50 border-b font-black text-sm text-purple-700">已出貨（等待簽收）Shipped ({uniformAllApps.filter(a=>a.status==='shipped').length})</div>
-                <div className="divide-y">
-                  {uniformAllApps.filter(a=>a.status==='shipped').map(a=>(
-                    <div key={a.id} className="p-4 flex items-center justify-between">
-                      <div>
-                        <div className="text-sm font-black text-slate-700">{a.emp_name} <span className="text-xs text-slate-400">{a.emp_id} | {a.location}</span></div>
-                        <div className="text-xs text-slate-500">{a.uniform_type==='A_shirt'?'襯衫':'POLO衫'} {a.selected_size} | 長袖 {a.long_sleeve_qty} + 短袖 {a.short_sleeve_qty}</div>
-                        {a.shipped_by && <div className="text-xs text-purple-500">出貨人：{a.shipped_by}</div>}
-                      </div>
-                      <span className="px-2.5 py-1 rounded-full text-xs font-black bg-purple-50 text-purple-700">等待簽收</span>
-                    </div>
-                  ))}
-                  {uniformAllApps.filter(a=>a.status==='shipped').length===0 && <div className="py-8 text-center text-slate-300 text-sm">目前沒有已出貨的紀錄</div>}
+              </div>;
+            })()}
+
+            {/* 簽收管理 */}
+            {uniformAdminTab==='receiving' && (()=>{
+              const shippedApps = uniformAllApps.filter(a=>a.status==='shipped');
+              const updateField = async(id, field, value)=>{
+                await api.updateUniformApp(id,{[field]:value,updated_by:empInfo.name});
+                reloadApps();
+              };
+              const handleReceive = async(a)=>{
+                if(!confirm('確認代簽收 '+a.emp_name+' 的制服？')) return;
+                await api.updateUniformApp(a.id,{status:'received',updated_by:empInfo.name});
+                reloadApps();
+              };
+              return <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
+                <div className="px-6 py-3 bg-green-50 border-b font-black text-sm text-green-700">
+                  已發貨 — 待簽收 ({shippedApps.length})
                 </div>
-              </div>
-              {/* 已簽收 */}
-              <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
-                <div className="px-6 py-3 bg-green-50 border-b font-black text-sm text-green-700">已簽收 Received ({uniformAllApps.filter(a=>a.status==='received').length})</div>
-                <div className="divide-y">
-                  {uniformAllApps.filter(a=>a.status==='received').map(a=>(
-                    <div key={a.id} className="p-4 flex items-center justify-between">
-                      <div>
-                        <div className="text-sm font-black text-slate-700">{a.emp_name} <span className="text-xs text-slate-400">{a.emp_id} | {a.location}</span></div>
-                        <div className="text-xs text-slate-500">{a.uniform_type==='A_shirt'?'襯衫':'POLO衫'} {a.selected_size} | 長袖 {a.long_sleeve_qty} + 短袖 {a.short_sleeve_qty}</div>
-                        <div className="text-xs text-green-600">簽收時間：{a.received_at?.slice(0,10)}</div>
-                      </div>
-                      <span className="px-2.5 py-1 rounded-full text-xs font-black bg-green-50 text-green-700">已簽收</span>
-                    </div>
-                  ))}
-                  {uniformAllApps.filter(a=>a.status==='received').length===0 && <div className="py-8 text-center text-slate-300 text-sm">目前沒有已簽收的紀錄</div>}
+                <div style={{overflowX:'auto'}}>
+                  <table className="w-full text-sm" style={{borderCollapse:'separate',borderSpacing:0,minWidth:900}}>
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-600 text-xs">
+                        <th className="px-3 py-2.5 text-left font-black">撿貨狀態</th>
+                        <th className="px-3 py-2.5 text-left font-black">需求說明</th>
+                        <th className="px-3 py-2.5 text-left font-black">下單日期</th>
+                        <th className="px-3 py-2.5 text-left font-black">領用人</th>
+                        <th className="px-3 py-2.5 text-left font-black">領用制服</th>
+                        <th className="px-3 py-2.5 text-center font-black">數量</th>
+                        <th className="px-3 py-2.5 text-left font-black">收貨地點</th>
+                        <th className="px-3 py-2.5 text-left font-black">申請人</th>
+                        <th className="px-3 py-2.5 text-left font-black">備註</th>
+                        <th className="px-3 py-2.5 text-center font-black">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {shippedApps.map(a=>{
+                        const st = statusMap[a.status]||{label:a.status,color:'slate'};
+                        const parsedItems = a.uniform_items ? (()=>{try{return JSON.parse(a.uniform_items)}catch(e){return []}})() : [];
+                        const totalQty = parsedItems.length > 0 ? parsedItems.reduce((s,it)=>s+(it.qty||1),0) : (a.long_sleeve_qty + a.short_sleeve_qty + a.outerwear_qty);
+                        const legacyItems = [];
+                        if(!a.uniform_items){
+                          const tp = a.uniform_type==='A_shirt'?'shirt':'polo';
+                          if(a.long_sleeve_qty>0) legacyItems.push(uniformItemName(a.gender,tp+'_long',a.selected_size));
+                          if(a.short_sleeve_qty>0) legacyItems.push(uniformItemName(a.gender,tp+'_short',a.selected_size));
+                          if(a.outerwear_qty>0) legacyItems.push(uniformItemName(a.gender,a.outerwear_type,a.selected_size));
+                        }
+                        return (
+                          <tr key={a.id} className="hover:bg-slate-50/50">
+                            <td className="px-3 py-2.5">
+                              <span className={'px-2 py-1 rounded-lg text-xs font-black bg-'+st.color+'-50 text-'+st.color+'-700'}>{st.label}</span>
+                            </td>
+                            <td className="px-3 py-2.5 text-xs text-slate-600">{a.reason||'--'}{a.reason==='其他'&&a.reason_other?' ('+a.reason_other+')':''}</td>
+                            <td className="px-3 py-2.5 text-xs text-slate-600 whitespace-nowrap">{a.created_at?.slice(0,10)}</td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              <span className="text-sm font-black text-slate-700">{a.emp_name}</span>
+                            </td>
+                            <td className="px-3 py-2.5" style={{minWidth:200}}>
+                              <div className="flex flex-wrap gap-1">
+                                {parsedItems.length > 0 ? parsedItems.map((it,i)=>(
+                                  <span key={i} className="inline-flex items-center px-2 py-0.5 bg-blue-50 text-blue-700 rounded text-xs font-bold">
+                                    {it.name}-{it.condition_level||'全新'}
+                                  </span>
+                                )) : legacyItems.map((it,i)=>(
+                                  <span key={i} className="inline-flex items-center px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-xs">{it}</span>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-center text-sm font-black">{totalQty}</td>
+                            <td className="px-3 py-2.5 text-xs text-slate-600">{a.location}</td>
+                            <td className="px-3 py-2.5 text-xs text-slate-600">{a.applied_by||'--'}</td>
+                            <td className="px-3 py-2.5">
+                              <input value={a.remarks||''} placeholder=""
+                                onBlur={e=>{ if(e.target.value!==(a.remarks||'')) updateField(a.id,'remarks',e.target.value); }}
+                                onKeyDown={e=>{ if(e.key==='Enter') e.target.blur(); }}
+                                className="text-xs border rounded px-1.5 py-1 w-24" />
+                            </td>
+                            <td className="px-3 py-2.5 text-center">
+                              <button onClick={()=>handleReceive(a)} className="px-3 py-1.5 bg-green-600 text-white rounded-lg text-xs font-black">代簽收</button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {shippedApps.length===0 && <div className="py-12 text-center text-slate-300 text-sm">目前沒有待簽收的申請</div>}
                 </div>
-              </div>
-            </div>})()}
+              </div>;
+            })()}
 
             {/* 權限管理 (super_admin) */}
             {/* 歷史紀錄查詢 (HR) — 查所有員工領用明細 */}
@@ -6368,7 +6726,7 @@ const App = () => {
                 if (a.outerwear_qty > 0 && getInvQty(a.location, a.outerwear_type, a.selected_size) < a.outerwear_qty) return false;
                 return true;
               };
-              const shortage = uniformAllApps.filter(a=>a.status==='approved' && !hasStock(a));
+              const shortage = uniformAllApps.filter(a=>['confirmed','picking'].includes(a.status) && !hasStock(a));
               const byLoc = {};
               shortage.forEach(a=>{if(!byLoc[a.location])byLoc[a.location]=[];byLoc[a.location].push(a);});
               const itemTypeLabels = {shirt_long:'襯衫長袖',shirt_short:'襯衫短袖',polo_long:'POLO長袖',polo_short:'POLO短袖',blazer:'西裝外套',jacket:'夾克'};
