@@ -199,6 +199,7 @@ const App = () => {
   const [uniformPickerCondFilter, setUniformPickerCondFilter] = useState(''); // 新舊篩選
   const [uniformPickerCatFilter, setUniformPickerCatFilter] = useState('');   // 貨品類型篩選
   const [uniformStockSummary, setUniformStockSummary] = useState([]); // 庫存明細摘要（含新舊程度）
+  const [uniformAppFilters, setUniformAppFilters] = useState({status:'',reason:'',date:'',emp_name:'',location:'',applied_by:''});
   const [invDetailData, setInvDetailData] = useState([]);
   const [invDetailPeriod, setInvDetailPeriod] = useState('');
   const [invDetailPeriods, setInvDetailPeriods] = useState([]);
@@ -5860,7 +5861,8 @@ const App = () => {
             {uniformAdminTab==='applications' && (<>
               <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
                 <div className="px-6 py-3 bg-slate-50 border-b font-black text-sm text-slate-700 flex justify-between items-center">
-                  <span>所有申請 ({uniformAllApps.length})</span>
+                  <span>所有申請 ({(()=>{const f=uniformAppFilters; const filtered=uniformAllApps.filter(a=>{if(f.status&&a.status!==f.status)return false; if(f.reason&&(a.reason||'')!==f.reason)return false; if(f.date&&!(a.created_at||'').startsWith(f.date))return false; if(f.emp_name&&!(a.emp_name||'').includes(f.emp_name))return false; if(f.location&&!(a.location||'').includes(f.location))return false; if(f.applied_by&&!(a.applied_by||'').includes(f.applied_by))return false; return true;}); return filtered.length;})()}{Object.values(uniformAppFilters).some(v=>v) ? '/'+uniformAllApps.length : ''})</span>
+                  {Object.values(uniformAppFilters).some(v=>v) && <button onClick={()=>setUniformAppFilters({status:'',reason:'',date:'',emp_name:'',location:'',applied_by:''})} className="text-xs text-blue-600 hover:text-blue-800 font-bold">清除篩選</button>}
                 </div>
                 <div style={{overflowX:'auto'}}>
                   <table className="w-full text-sm" style={{borderCollapse:'separate',borderSpacing:0,minWidth:900}}>
@@ -5876,9 +5878,38 @@ const App = () => {
                         <th className="px-3 py-2.5 text-left font-black">申請人</th>
                         <th className="px-3 py-2.5 text-left font-black">備註</th>
                       </tr>
+                      <tr className="bg-white border-b">
+                        <th className="px-2 py-1.5 sticky left-0 bg-white" style={{zIndex:2,boxShadow:'2px 0 4px rgba(0,0,0,0.06)'}}>
+                          <select value={uniformAppFilters.status} onChange={e=>setUniformAppFilters(p=>({...p,status:e.target.value}))} className="w-full text-xs border rounded px-1.5 py-1 bg-slate-50">
+                            <option value="">全部</option>
+                            {Object.entries(statusMap).filter(([k])=>k!=='approved').map(([k,v])=><option key={k} value={k}>{v.label}</option>)}
+                          </select>
+                        </th>
+                        <th className="px-2 py-1.5">
+                          <select value={uniformAppFilters.reason} onChange={e=>setUniformAppFilters(p=>({...p,reason:e.target.value}))} className="w-full text-xs border rounded px-1.5 py-1 bg-slate-50">
+                            <option value="">全部</option>
+                            {uniformReasons.map(r=><option key={r} value={r}>{r}</option>)}
+                          </select>
+                        </th>
+                        <th className="px-2 py-1.5">
+                          <input type="date" value={uniformAppFilters.date} onChange={e=>setUniformAppFilters(p=>({...p,date:e.target.value}))} className="w-full text-xs border rounded px-1.5 py-1 bg-slate-50" />
+                        </th>
+                        <th className="px-2 py-1.5">
+                          <input value={uniformAppFilters.emp_name} onChange={e=>setUniformAppFilters(p=>({...p,emp_name:e.target.value}))} placeholder="搜尋" className="w-full text-xs border rounded px-1.5 py-1 bg-slate-50" />
+                        </th>
+                        <th className="px-2 py-1.5"></th>
+                        <th className="px-2 py-1.5"></th>
+                        <th className="px-2 py-1.5">
+                          <input value={uniformAppFilters.location} onChange={e=>setUniformAppFilters(p=>({...p,location:e.target.value}))} placeholder="搜尋" className="w-full text-xs border rounded px-1.5 py-1 bg-slate-50" />
+                        </th>
+                        <th className="px-2 py-1.5">
+                          <input value={uniformAppFilters.applied_by} onChange={e=>setUniformAppFilters(p=>({...p,applied_by:e.target.value}))} placeholder="搜尋" className="w-full text-xs border rounded px-1.5 py-1 bg-slate-50" />
+                        </th>
+                        <th className="px-2 py-1.5"></th>
+                      </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {uniformAllApps.map(a=>{
+                      {uniformAllApps.filter(a=>{const f=uniformAppFilters; if(f.status&&a.status!==f.status)return false; if(f.reason&&(a.reason||'')!==f.reason)return false; if(f.date&&!(a.created_at||'').startsWith(f.date))return false; if(f.emp_name&&!(a.emp_name||'').includes(f.emp_name))return false; if(f.location&&!(a.location||'').includes(f.location))return false; if(f.applied_by&&!(a.applied_by||'').includes(f.applied_by))return false; return true;}).map(a=>{
                         const st = statusMap[a.status]||{label:a.status,color:'slate'};
                         const parsedItems = a.uniform_items ? (()=>{try{return JSON.parse(a.uniform_items)}catch(e){return []}})() : [];
                         const totalQty = parsedItems.length > 0 ? parsedItems.reduce((s,it)=>s+(it.qty||1),0) : (a.long_sleeve_qty + a.short_sleeve_qty + a.outerwear_qty);
@@ -5967,7 +5998,7 @@ const App = () => {
                       })}
                     </tbody>
                   </table>
-                  {uniformAllApps.length===0 && <div className="py-12 text-center text-slate-300 text-sm">暫無申請</div>}
+                  {uniformAllApps.filter(a=>{const f=uniformAppFilters; if(f.status&&a.status!==f.status)return false; if(f.reason&&(a.reason||'')!==f.reason)return false; if(f.date&&!(a.created_at||'').startsWith(f.date))return false; if(f.emp_name&&!(a.emp_name||'').includes(f.emp_name))return false; if(f.location&&!(a.location||'').includes(f.location))return false; if(f.applied_by&&!(a.applied_by||'').includes(f.applied_by))return false; return true;}).length===0 && <div className="py-12 text-center text-slate-300 text-sm">{Object.values(uniformAppFilters).some(v=>v)?'無符合條件的申請':'暫無申請'}</div>}
                 </div>
               </div>
 
