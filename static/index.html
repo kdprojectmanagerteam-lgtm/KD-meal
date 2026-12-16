@@ -6526,7 +6526,7 @@ const App = () => {
             {/* 出貨管理 */}
             {uniformAdminTab==='shipping' && (()=>{
               const confirmingApps = uniformAllApps.filter(a=>a.status==='confirming');
-              const shippingApps = uniformAllApps.filter(a=>['picking','shipped'].includes(a.status));
+              const shippingApps = uniformAllApps.filter(a=>a.status==='picking');
               const renderShippingTable = (apps, emptyMsg)=>{
                 const updateField = async(id, field, value)=>{
                   await api.updateUniformApp(id,{[field]:value,updated_by:empInfo.name});
@@ -6612,9 +6612,9 @@ const App = () => {
                 {/* 撿貨/發貨區 - 生管處理 */}
                 <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
                   <div className="px-6 py-3 bg-indigo-50 border-b font-black text-sm text-indigo-700">
-                    撿貨 / 發貨 — 生管處理 ({shippingApps.length})
+                    撿貨 — 生管處理 ({shippingApps.length})
                   </div>
-                  {renderShippingTable(shippingApps, '目前沒有撿貨中或已發貨的申請')}
+                  {renderShippingTable(shippingApps, '目前沒有撿貨中的申請')}
                 </div>
               </div>;
             })()}
