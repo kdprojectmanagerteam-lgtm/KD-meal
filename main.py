@@ -3857,6 +3857,73 @@ def get_apply_stock(location: str, uniform_type: str, db: Session = Depends(get_
     return result
 
 
+@app.get("/api/uniform/stock-list")
+def get_stock_list(location: str, db: Session = Depends(get_db)):
+    """庫存清單 — 以 Excel 格式回傳（貨品名稱/凍結中/現有庫存量/等級/商品名稱/規格/數量）"""
+    # 1) 取最新期別的 closing 庫存
+    latest = db.query(UniformInventoryDetail.period).filter(
+        UniformInventoryDetail.location == location
+    ).order_by(UniformInventoryDetail.period.desc()).first()
+    if not latest:
+        return []
+    period = latest[0]
+    rows = db.query(UniformInventoryDetail).filter(
+        UniformInventoryDetail.location == location,
+        UniformInventoryDetail.period == period,
+    ).all()
+
+    # 2) 計算凍結量（pending / picking / confirming 的申請）
+    frozen_apps = db.query(UniformApplication).filter(
+        UniformApplication.location == location,
+        UniformApplication.status.in_(['pending', 'picking', 'confirming']),
+    ).all()
+    frozen_map = {}  # key: (商品名稱, 規格) -> qty
+    for a in frozen_apps:
+        tp = 'shirt' if a.uniform_type == 'A_shirt' else 'polo'
+        g = '男' if a.gender == 'male' else '女'
+        sz = a.selected_size + '號' if a.selected_size and not a.selected_size.endswith('號') else (a.selected_size or '')
+        if a.long_sleeve_qty:
+            cat = f'{g}生長袖' if tp == 'shirt' else 'POLO衫-藍(長袖)'
+            frozen_map[(cat, sz)] = frozen_map.get((cat, sz), 0) + a.long_sleeve_qty
+        if a.short_sleeve_qty:
+            cat = f'{g}生短袖' if tp == 'shirt' else 'POLO衫-藍(短袖)'
+            frozen_map[(cat, sz)] = frozen_map.get((cat, sz), 0) + a.short_sleeve_qty
+        if a.outerwear_qty:
+            if a.uniform_type == 'A_shirt':
+                cat = '女生外套' if a.gender == 'female' else '男生外套'
+            else:
+                cat = '夾克'
+            osz = a.selected_size + '號' if a.selected_size and not a.selected_size.endswith('號') else (a.selected_size or '')
+            frozen_map[(cat, osz)] = frozen_map.get((cat, osz), 0) + a.outerwear_qty
+
+    # 3) 組合結果
+    cond_labels = {'new': '全新', 'good': '8~9成新', 'fair': '半新'}
+    result = []
+    for r in rows:
+        for cond_key, cond_label in cond_labels.items():
+            closing = getattr(r, f'closing_{cond_key}', 0) or 0
+            if closing == 0:
+                continue
+            # 貨品名稱格式：男"短"襯衫-37號-全新
+            item_name = r.item_type  # e.g. "男生短袖制服"
+            size_str = r.size  # e.g. "37号"
+            # 商品名稱 = item_type 中去掉"制服"
+            product_name = item_name.replace('制服', '')
+            full_name = f'{item_name}-{size_str}-{cond_label}'
+            frozen = frozen_map.get((product_name, size_str.replace('号', '號')), 0)
+            result.append({
+                "item_name": full_name,
+                "frozen": frozen,
+                "stock": closing,
+                "condition": cond_label,
+                "product_name": product_name,
+                "size": size_str,
+                "quantity": closing,
+                "period": period,
+            })
+    return result
+
+
 @app.get("/api/uniform/inventory", response_model=list[UniformInventoryOut])
 def get_uniform_inventory(location: str | None = None, include_hq: bool = False, db: Session = Depends(get_db)):
     q = db.query(UniformInventory)

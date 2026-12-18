@@ -108,6 +108,7 @@ const api = {
   getUniformSizes: () => request('/uniform/sizes'),
   getUniformGarmentSizes: () => request('/uniform/garment-sizes'),
   getApplyStock: (location, uniformType) => request('/uniform/apply-stock?location='+encodeURIComponent(location)+'&uniform_type='+encodeURIComponent(uniformType)),
+  getStockList: (location) => request('/uniform/stock-list?location='+encodeURIComponent(location)),
   getUniformInventory: (p={}) => { const qs=new URLSearchParams(Object.entries(p).filter(([,v])=>v!=null&&v!=='')).toString(); return request('/uniform/inventory'+(qs?'?'+qs:'')); },
   adjustInventory: (id, qty, reason, operator) => request('/uniform/inventory/'+id+'/adjust?change_qty='+qty+'&reason='+encodeURIComponent(reason)+'&operator='+encodeURIComponent(operator), { method: 'POST' }),
   createInventory: (loc, type, size, qty) => request('/uniform/inventory?location='+encodeURIComponent(loc)+'&item_type='+type+'&size='+size+'&quantity='+qty, { method: 'POST' }),
@@ -176,6 +177,9 @@ const App = () => {
   const [uniformGarmentSizes, setUniformGarmentSizes] = useState([]);
   const [uniformSubmitting, setUniformSubmitting] = useState(false);
   const [applyStock, setApplyStock] = useState([]);
+  const [stockList, setStockList] = useState([]);
+  const [stockListLoading, setStockListLoading] = useState(false);
+  const [invViewMode, setInvViewMode] = useState('stocklist');
   const [uniformAdminTab, setUniformAdminTab] = useState('applications');
   const [uniformAllApps, setUniformAllApps] = useState([]);
   const [uniformInventory, setUniformInventory] = useState([]);
@@ -6314,7 +6318,7 @@ const App = () => {
                 {/* 據點選擇 */}
                 <div className="flex gap-2 flex-wrap">
                   {(_locF ? [_locF] : locations).map(l=>(
-                    <button key={l} onClick={()=>{setInvLoc(l);setUniformInvLoc(l);setInvDetailLoc(l);setInvDetailPeriod('');setInvDetailPeriods([]);setInvDetailData([]);setInvDetailTypes([]);api.getInvDetailPeriods(l).then(ps=>{setInvDetailPeriods(ps);if(ps.length>0){setInvDetailPeriod(ps[0]);api.getInvDetail(l,ps[0]).then(setInvDetailData).catch(()=>{});}}).catch(()=>{});api.getInvDetailTypes(l).then(setInvDetailTypes).catch(()=>{});}} className={'px-4 py-2 rounded-xl text-sm font-black transition-all '+(invLoc===l?'bg-slate-900 text-white shadow':'bg-white text-slate-500 border hover:border-slate-300')}>{l}</button>
+                    <button key={l} onClick={()=>{setInvLoc(l);setUniformInvLoc(l);setInvDetailLoc(l);setInvDetailPeriod('');setInvDetailPeriods([]);setInvDetailData([]);setInvDetailTypes([]);setStockList([]);api.getStockList(l).then(setStockList).catch(()=>{});api.getInvDetailPeriods(l).then(ps=>{setInvDetailPeriods(ps);if(ps.length>0){setInvDetailPeriod(ps[0]);api.getInvDetail(l,ps[0]).then(setInvDetailData).catch(()=>{});}}).catch(()=>{});api.getInvDetailTypes(l).then(setInvDetailTypes).catch(()=>{});}} className={'px-4 py-2 rounded-xl text-sm font-black transition-all '+(invLoc===l?'bg-slate-900 text-white shadow':'bg-white text-slate-500 border hover:border-slate-300')}>{l}</button>
                   ))}
                 </div>
 
@@ -6398,8 +6402,87 @@ const App = () => {
                   </div> : null;
                 })()}
 
+                {/* ===== 庫存檢視切換 ===== */}
+                <div className="flex gap-2">
+                  <button onClick={()=>{setInvViewMode('stocklist');if(stockList.length===0){setStockListLoading(true);api.getStockList(invLoc).then(setStockList).catch(()=>{}).finally(()=>setStockListLoading(false));}}} className={'px-4 py-2 rounded-xl text-sm font-black transition-all '+(invViewMode==='stocklist'?'bg-slate-900 text-white shadow':'bg-white text-slate-500 border hover:border-slate-300')}>庫存清單</button>
+                  <button onClick={()=>setInvViewMode('monthly')} className={'px-4 py-2 rounded-xl text-sm font-black transition-all '+(invViewMode==='monthly'?'bg-slate-900 text-white shadow':'bg-white text-slate-500 border hover:border-slate-300')}>月度明細</button>
+                </div>
+
+                {/* ===== 庫存清單（Excel 格式） ===== */}
+                {invViewMode==='stocklist' && (()=>{
+                  const loadList = ()=>{setStockListLoading(true);api.getStockList(invLoc).then(setStockList).catch(()=>{}).finally(()=>setStockListLoading(false));};
+                  if(stockList.length===0 && !stockListLoading) loadList();
+                  // 搜尋 & 篩選
+                  const [slFilter, setSlFilter] = React.useState('');
+                  const [slCond, setSlCond] = React.useState('');
+                  const filtered = stockList.filter(r=>{
+                    if(slCond && r.condition !== slCond) return false;
+                    if(slFilter && !r.item_name.includes(slFilter) && !r.product_name.includes(slFilter) && !r.size.includes(slFilter)) return false;
+                    return true;
+                  });
+                  const totalStock = filtered.reduce((s,r)=>s+r.stock, 0);
+                  const totalFrozen = filtered.reduce((s,r)=>s+r.frozen, 0);
+                  return <div className="space-y-3">
+                    <div className="flex flex-wrap gap-3 items-center">
+                      <input value={slFilter} onChange={e=>setSlFilter(e.target.value)} placeholder="搜尋貨品名稱/規格..." className="px-3 py-2 bg-white border rounded-xl text-sm font-bold outline-none w-56"/>
+                      <select value={slCond} onChange={e=>setSlCond(e.target.value)} className="px-3 py-2 bg-white border rounded-xl text-sm font-bold outline-none">
+                        <option value="">全部等級</option>
+                        <option value="全新">全新</option>
+                        <option value="8~9成新">8~9成新</option>
+                        <option value="半新">半新</option>
+                      </select>
+                      <button onClick={loadList} className="px-3 py-2 bg-blue-600 text-white rounded-xl text-sm font-black">重新整理</button>
+                      {stockList.length>0 && <span className="text-xs text-slate-400">資料期別：{stockList[0]?.period}</span>}
+                    </div>
+                    <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
+                      <div className="overflow-auto" style={{maxHeight:'65vh'}}>
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="bg-slate-100 sticky top-0 z-10">
+                              <th className="px-4 py-3 text-left font-black text-slate-600 sticky left-0 z-20 bg-slate-100" style={{minWidth:'220px'}}>貨品名稱</th>
+                              <th className="px-3 py-3 text-center font-black text-slate-600" style={{minWidth:'90px'}}>凍結中(檢貨)</th>
+                              <th className="px-3 py-3 text-center font-black text-slate-600" style={{minWidth:'100px'}}>現有庫存量</th>
+                              <th className="px-3 py-3 text-center font-black text-slate-600" style={{minWidth:'80px'}}>等級</th>
+                              <th className="px-3 py-3 text-left font-black text-slate-600" style={{minWidth:'100px'}}>商品名稱</th>
+                              <th className="px-3 py-3 text-center font-black text-slate-600" style={{minWidth:'70px'}}>規格</th>
+                              <th className="px-3 py-3 text-center font-black text-slate-600" style={{minWidth:'70px'}}>數量</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {stockListLoading ? (
+                              <tr><td colSpan="7" className="py-12 text-center text-slate-300 text-sm">載入中...</td></tr>
+                            ) : filtered.length > 0 ? filtered.map((r, i)=>{
+                              const condColor = r.condition==='全新'?'text-green-700 bg-green-50':r.condition==='8~9成新'?'text-blue-700 bg-blue-50':'text-amber-700 bg-amber-50';
+                              const stockColor = r.stock<=0?'text-red-600 font-black':r.stock<=5?'text-orange-600 font-black':'text-slate-700';
+                              return <tr key={i} className={'border-t border-slate-100 hover:bg-blue-50/30 '+(i%2===0?'':'bg-slate-50/30')}>
+                                <td className="px-4 py-2.5 font-bold text-slate-700 sticky left-0 z-10 bg-white" style={{minWidth:'220px'}}>{r.item_name}</td>
+                                <td className="px-3 py-2.5 text-center">{r.frozen>0?<span className="px-2 py-0.5 rounded-full text-xs font-black bg-indigo-100 text-indigo-700">{r.frozen}</span>:<span className="text-slate-300">-</span>}</td>
+                                <td className={'px-3 py-2.5 text-center font-black text-sm '+stockColor}>{r.stock}</td>
+                                <td className="px-3 py-2.5 text-center"><span className={'px-2 py-0.5 rounded-full text-xs font-black '+condColor}>{r.condition}</span></td>
+                                <td className="px-3 py-2.5 text-sm text-slate-600">{r.product_name}</td>
+                                <td className="px-3 py-2.5 text-center text-sm font-bold text-slate-600">{r.size}</td>
+                                <td className="px-3 py-2.5 text-center font-black text-sm text-slate-700">{r.quantity}</td>
+                              </tr>;
+                            }) : (
+                              <tr><td colSpan="7" className="py-12 text-center text-slate-300 text-sm">尚無庫存資料</td></tr>
+                            )}
+                          </tbody>
+                          {filtered.length > 0 && <tfoot>
+                            <tr className="bg-slate-900 text-white sticky bottom-0">
+                              <td className="px-4 py-2.5 font-black sticky left-0 z-10" style={{background:'inherit'}}>合計 ({filtered.length} 筆)</td>
+                              <td className="px-3 py-2.5 text-center font-black">{totalFrozen>0?totalFrozen:'-'}</td>
+                              <td className="px-3 py-2.5 text-center font-black text-lg">{totalStock.toLocaleString()}</td>
+                              <td colSpan="4"></td>
+                            </tr>
+                          </tfoot>}
+                        </table>
+                      </div>
+                    </div>
+                  </div>;
+                })()}
+
                 {/* ===== 月度庫存明細 ===== */}
-                {true ? (<div className="space-y-4">
+                {invViewMode==='monthly' ? (<div className="space-y-4">
                   <div className="flex flex-wrap gap-3 items-center">
                     <select value={invDetailPeriod} onChange={e=>{setInvDetailPeriod(e.target.value);}} className="px-3 py-2 bg-white border rounded-xl text-sm font-bold outline-none">
                       {invDetailPeriods.map(p=><option key={p} value={p}>{p}</option>)}
@@ -6558,9 +6641,10 @@ const App = () => {
                   ) : (
                     <div className="bg-white rounded-3xl border shadow-sm p-8 text-center text-slate-300 text-sm">請選擇月份</div>
                   )}
-                </div>) : (<>
+                </div>) : null}
 
                 {/* ===== 其他據點：原格式 ===== */}
+                {false && (<>
                 <button onClick={()=>{setUniformShowAddInv(!uniformShowAddInv);if(!uniformShowAddInv)setUniformAddInv({location:invLoc,item_type:'shirt_long',size:'M',quantity:0});}} className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-black">{uniformShowAddInv?'收起':'+ 新增庫存'}</button>
                 {uniformShowAddInv && (
                   <div className="bg-white rounded-3xl border shadow-sm p-4 space-y-3">
