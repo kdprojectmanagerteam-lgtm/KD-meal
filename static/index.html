@@ -631,6 +631,7 @@ const App = () => {
     if (['applications','shipping','receiving','history_all','shortage','overview'].includes(uniformAdminTab)) api.getUniformApps({location:locFilter}).then(setUniformAllApps).catch(()=>{});
     if (['applications'].includes(uniformAdminTab)) { api.getUniformInventory({}).then(setUniformInventory).catch(()=>{}); api.getInvDetailStockSummary().then(setUniformStockSummary).catch(()=>{}); }
     else if (['inventory','overview','shipping','shortage'].includes(uniformAdminTab)) api.getUniformInventory({location:locFilter,include_hq:locFilter?'true':''}).then(setUniformInventory).catch(()=>{});
+    if (uniformAdminTab === 'inventory') { const loc = locFilter || '嘉義總部'; api.getStockList(loc).then(setStockList).catch(()=>setStockList([])); }
     if (uniformAdminTab === 'alerts') api.getPurchaseAlert().then(setUniformAlerts).catch(()=>{});
     if (uniformAdminTab === 'permissions') api.getUniformRoles().then(setUniformAllRoles).catch(()=>{});
     if (uniformAdminTab === 'inv-detail') {
@@ -6322,29 +6323,33 @@ const App = () => {
                   ))}
                 </div>
 
-                {/* ===== 庫存矩陣總覽 ===== */}
-                {(()=>{
-                  const loc = invLoc;
-                  const locInv = uniformInventory.filter(i=>i.location===loc);
-                  const totalQty = locInv.reduce((s,i)=>s+i.quantity, 0);
-                  const oosCount = locInv.filter(i=>i.quantity<=0).length;
-                  const lowCount = locInv.filter(i=>i.quantity>0&&i.quantity<=3).length;
-                  const typesWithStock = [...new Set(locInv.map(i=>i.item_type))];
-                  // 動態過濾有庫存資料的矩陣分組
-                  const activeGroups = matrixGroups.map(g=>{
-                    const activeTypes = g.types.filter(t=>typesWithStock.includes(t));
-                    if(!activeTypes.length) return null;
-                    const activeSizes = g.sizes.filter(sz=>activeTypes.some(t=>getInvQty(loc,t,sz)>0 || locInv.some(i=>i.item_type===t&&i.size===sz)));
-                    if(!activeSizes.length) return null;
-                    return {...g, types:activeTypes, sizes:activeSizes};
-                  }).filter(Boolean);
+                {/* ===== 庫存摘要（從 stockList 衍生） ===== */}
+                {stockList.length > 0 && (()=>{
+                  const totalQty = stockList.reduce((s,r)=>s+r.stock, 0);
+                  const totalFrozen = stockList.reduce((s,r)=>s+r.frozen, 0);
+                  // 按商品名稱×尺寸彙總（跨等級）
+                  const byProduct = {};
+                  stockList.forEach(r=>{
+                    const k = r.product_name+'|'+r.size;
+                    byProduct[k] = (byProduct[k]||0) + r.stock;
+                  });
+                  const productEntries = Object.entries(byProduct);
+                  const oosCount = productEntries.filter(([,q])=>q<=0).length;
+                  const lowCount = productEntries.filter(([,q])=>q>0&&q<=5).length;
+                  // 動態矩陣：按商品名稱分組，尺寸作欄
+                  const products = [...new Set(stockList.map(r=>r.product_name))];
+                  const sizesByProduct = {};
+                  stockList.forEach(r=>{
+                    if(!sizesByProduct[r.product_name]) sizesByProduct[r.product_name] = new Set();
+                    sizesByProduct[r.product_name].add(r.size);
+                  });
 
-                  return activeGroups.length > 0 ? <div className="space-y-4">
-                    {/* 摘要卡片 */}
+                  return <div className="space-y-4">
                     <div className="grid grid-cols-3 gap-3">
                       <div className="bg-white rounded-2xl border shadow-sm p-4">
                         <div className="text-xs font-bold text-slate-400 mb-1">總庫存</div>
                         <div className="text-2xl font-black text-slate-800">{totalQty.toLocaleString()}<span className="text-sm font-bold text-slate-400 ml-1">件</span></div>
+                        {totalFrozen>0 && <div className="text-xs font-bold text-indigo-500 mt-1">凍結中 {totalFrozen}</div>}
                       </div>
                       <div className="bg-white rounded-2xl border shadow-sm p-4">
                         <div className="text-xs font-bold text-slate-400 mb-1">缺貨品項</div>
@@ -6355,51 +6360,42 @@ const App = () => {
                         <div className={'text-2xl font-black '+(lowCount>0?'text-amber-600':'text-green-600')}>{lowCount}<span className="text-sm font-bold text-slate-400 ml-1">項</span></div>
                       </div>
                     </div>
-                    {/* 矩陣熱力圖 */}
-                    {activeGroups.map(g=>(
-                      <div key={g.label} className="bg-white rounded-3xl border shadow-sm overflow-hidden">
-                        <div className="px-5 py-2.5 bg-slate-50 border-b flex items-center justify-between">
-                          <span className="font-black text-sm text-slate-700">{g.label}</span>
-                          <span className="text-xs text-slate-400">{g.types.map(t=>itemTypeLabels[t]||t).join(' / ')}</span>
-                        </div>
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-sm" style={{minWidth: g.sizes.length * 60 + 120 + 'px'}}>
-                            <thead>
-                              <tr>
-                                <th className="px-4 py-2.5 text-left text-xs font-black text-slate-500 bg-slate-50 sticky left-0 z-10" style={{minWidth:'120px'}}>品項</th>
-                                {g.sizes.map(sz=><th key={sz} className="px-1 py-2.5 text-center text-xs font-black text-slate-500 bg-slate-50" style={{minWidth:'52px'}}>{sz}</th>)}
-                                <th className="px-3 py-2.5 text-center text-xs font-black text-slate-500 bg-amber-50" style={{minWidth:'60px'}}>小計</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {g.types.map(t=>{
-                                const rowTotal = g.sizes.reduce((s,sz)=>s+getInvQty(loc,t,sz),0);
-                                return <tr key={t} className="border-t border-slate-100 hover:bg-slate-50/50">
-                                  <td className="px-4 py-2 text-xs font-bold text-slate-600 sticky left-0 bg-white z-10">{itemTypeLabels[t]||t}</td>
-                                  {g.sizes.map(sz=>{
-                                    const q = getInvQty(loc,t,sz);
-                                    const hasRecord = locInv.some(i=>i.item_type===t&&i.size===sz);
-                                    if(!hasRecord) return <td key={sz} className="px-1 py-2 text-center"><span className="text-slate-200 text-xs">-</span></td>;
-                                    return <td key={sz} className="px-1 py-1.5 text-center">
-                                      <div className={'inline-flex items-center justify-center min-w-[36px] px-1.5 py-1 rounded-lg text-xs font-black border '+heatColor(q)+' '+heatBorder(q)}>{q}</div>
-                                    </td>;
-                                  })}
-                                  <td className="px-3 py-2 text-center font-black text-sm text-slate-700 bg-amber-50/50">{rowTotal}</td>
-                                </tr>;
+                    {/* 矩陣熱力圖（從 stockList 動態生成） */}
+                    <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
+                      <div className="px-5 py-2.5 bg-slate-50 border-b font-black text-sm text-slate-700">品項 × 尺寸 庫存矩陣</div>
+                      <div className="overflow-x-auto">
+                        {products.map(pn=>{
+                          const sizes = [...(sizesByProduct[pn]||[])].sort((a,b)=>{
+                            const na=parseInt(a), nb=parseInt(b);
+                            if(!isNaN(na)&&!isNaN(nb)) return na-nb;
+                            return a.localeCompare(b);
+                          });
+                          const getQ = (sz)=> stockList.filter(r=>r.product_name===pn&&r.size===sz).reduce((s,r)=>s+r.stock,0);
+                          const rowTotal = sizes.reduce((s,sz)=>s+getQ(sz),0);
+                          return <div key={pn} className="border-b last:border-b-0">
+                            <div className="px-4 py-2 bg-slate-800 text-white text-xs font-black flex justify-between">
+                              <span>{pn}</span><span>小計 {rowTotal.toLocaleString()}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 px-4 py-2.5">
+                              {sizes.map(sz=>{
+                                const q = getQ(sz);
+                                return <div key={sz} className={'flex flex-col items-center px-2.5 py-1.5 rounded-lg border text-xs '+heatColor(q)+' '+heatBorder(q)} style={{minWidth:'48px'}}>
+                                  <span className="font-black">{sz}</span>
+                                  <span className="font-black text-sm">{q}</span>
+                                </div>;
                               })}
-                            </tbody>
-                          </table>
-                        </div>
+                            </div>
+                          </div>;
+                        })}
                       </div>
-                    ))}
-                    {/* 圖例 */}
+                    </div>
                     <div className="flex items-center gap-4 justify-end text-[11px] text-slate-400">
                       <span className="flex items-center gap-1"><span className="inline-block w-4 h-4 rounded bg-red-100 border border-red-200"></span>缺貨(0)</span>
                       <span className="flex items-center gap-1"><span className="inline-block w-4 h-4 rounded bg-orange-100 border border-orange-200"></span>極低(1-3)</span>
                       <span className="flex items-center gap-1"><span className="inline-block w-4 h-4 rounded bg-amber-50 border border-amber-200"></span>偏低(4-10)</span>
                       <span className="flex items-center gap-1"><span className="inline-block w-4 h-4 rounded bg-green-50 border border-green-200"></span>充足(11+)</span>
                     </div>
-                  </div> : null;
+                  </div>;
                 })()}
 
                 {/* ===== 庫存檢視切換 ===== */}

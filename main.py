@@ -3860,19 +3860,8 @@ def get_apply_stock(location: str, uniform_type: str, db: Session = Depends(get_
 @app.get("/api/uniform/stock-list")
 def get_stock_list(location: str, db: Session = Depends(get_db)):
     """庫存清單 — 以 Excel 格式回傳（貨品名稱/凍結中/現有庫存量/等級/商品名稱/規格/數量）"""
-    # 1) 取最新期別的 closing 庫存
-    latest = db.query(UniformInventoryDetail.period).filter(
-        UniformInventoryDetail.location == location
-    ).order_by(UniformInventoryDetail.period.desc()).first()
-    if not latest:
-        return []
-    period = latest[0]
-    rows = db.query(UniformInventoryDetail).filter(
-        UniformInventoryDetail.location == location,
-        UniformInventoryDetail.period == period,
-    ).all()
 
-    # 2) 計算凍結量（pending / picking / confirming 的申請）
+    # 計算凍結量（pending / picking / confirming 的申請）
     frozen_apps = db.query(UniformApplication).filter(
         UniformApplication.location == location,
         UniformApplication.status.in_(['pending', 'picking', 'confirming']),
@@ -3896,30 +3885,56 @@ def get_stock_list(location: str, db: Session = Depends(get_db)):
             osz = a.selected_size + '號' if a.selected_size and not a.selected_size.endswith('號') else (a.selected_size or '')
             frozen_map[(cat, osz)] = frozen_map.get((cat, osz), 0) + a.outerwear_qty
 
-    # 3) 組合結果
-    cond_labels = {'new': '全新', 'good': '8~9成新', 'fair': '半新'}
+    # 嘗試從 uniform_inventory_detail（有等級分類的月度資料）
+    latest = db.query(UniformInventoryDetail.period).filter(
+        UniformInventoryDetail.location == location
+    ).order_by(UniformInventoryDetail.period.desc()).first()
+
     result = []
-    for r in rows:
-        for cond_key, cond_label in cond_labels.items():
-            closing = getattr(r, f'closing_{cond_key}', 0) or 0
-            if closing == 0:
+    if latest:
+        period = latest[0]
+        rows = db.query(UniformInventoryDetail).filter(
+            UniformInventoryDetail.location == location,
+            UniformInventoryDetail.period == period,
+        ).all()
+        cond_labels = {'new': '全新', 'good': '8~9成新', 'fair': '半新'}
+        for r in rows:
+            for cond_key, cond_label in cond_labels.items():
+                closing = getattr(r, f'closing_{cond_key}', 0) or 0
+                if closing == 0:
+                    continue
+                item_name = r.item_type
+                size_str = r.size
+                product_name = item_name.replace('制服', '')
+                full_name = f'{item_name}-{size_str}-{cond_label}'
+                frozen = frozen_map.get((product_name, size_str.replace('号', '號')), 0)
+                result.append({
+                    "item_name": full_name, "frozen": frozen, "stock": closing,
+                    "condition": cond_label, "product_name": product_name,
+                    "size": size_str, "quantity": closing, "period": period,
+                })
+    else:
+        # Fallback: 從 uniform_inventory 表（無等級分類）
+        inv_rows = db.query(UniformInventory).filter(
+            UniformInventory.location == location
+        ).order_by(UniformInventory.item_type, UniformInventory.size).all()
+        type_labels = {
+            'shirt_short': '男生短袖', 'shirt_long': '男生長袖',
+            'polo_short': 'POLO短袖', 'polo_long': 'POLO長袖',
+            'blazer_f': '女生外套', 'blazer_m': '男生外套', 'blazer': '外套',
+            'jacket': '工作夾克',
+        }
+        for inv in inv_rows:
+            if inv.quantity <= 0:
                 continue
-            # 貨品名稱格式：男"短"襯衫-37號-全新
-            item_name = r.item_type  # e.g. "男生短袖制服"
-            size_str = r.size  # e.g. "37号"
-            # 商品名稱 = item_type 中去掉"制服"
-            product_name = item_name.replace('制服', '')
-            full_name = f'{item_name}-{size_str}-{cond_label}'
-            frozen = frozen_map.get((product_name, size_str.replace('号', '號')), 0)
+            pn = type_labels.get(inv.item_type, inv.item_type)
+            sz = inv.size + '號' if inv.size and not inv.size.endswith('號') else inv.size
+            full_name = f'{pn}-{sz}'
+            frozen = frozen_map.get((pn, sz), 0)
             result.append({
-                "item_name": full_name,
-                "frozen": frozen,
-                "stock": closing,
-                "condition": cond_label,
-                "product_name": product_name,
-                "size": size_str,
-                "quantity": closing,
-                "period": period,
+                "item_name": full_name, "frozen": frozen, "stock": inv.quantity,
+                "condition": "-", "product_name": pn,
+                "size": sz, "quantity": inv.quantity, "period": "-",
             })
     return result
 
