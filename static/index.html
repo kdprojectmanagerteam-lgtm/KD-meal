@@ -6213,6 +6213,22 @@ const App = () => {
               };
               const ai = uniformAddInv;
               const typeOrder = ['shirt_short','shirt_long','polo_short','polo_long','blazer_f','blazer_m','blazer','jacket'];
+              // --- 矩陣總覽 helpers ---
+              const invByLocTypeSize = {};
+              uniformInventory.forEach(inv=>{
+                const k = inv.location+'|'+inv.item_type+'|'+inv.size;
+                invByLocTypeSize[k] = inv.quantity;
+              });
+              const getInvQty = (loc, type, size) => invByLocTypeSize[loc+'|'+type+'|'+size] || 0;
+              // 分組顯示：上衣類 / 外套類
+              const matrixGroups = [
+                {label:'女生襯衫', types:['shirt_short','shirt_long'], sizes:shirtSizesF, gender:'female'},
+                {label:'男生襯衫', types:['shirt_short','shirt_long'], sizes:shirtSizesM, gender:'male'},
+                {label:'POLO衫', types:['polo_short','polo_long'], sizes:poloSizes, gender:'male'},
+                {label:'外套', types:['blazer_f','blazer_m','blazer','jacket'], sizes:[...new Set([...blazerFSizes,...blazerMSizes,...oldBlazerSizes,...jacketSizes])], gender:'all'},
+              ];
+              const heatColor = (q) => q<=0?'bg-red-100 text-red-600':q<=3?'bg-orange-100 text-orange-700':q<=10?'bg-amber-50 text-amber-700':q<=30?'bg-green-50 text-green-700':'bg-emerald-50 text-emerald-700';
+              const heatBorder = (q) => q<=0?'border-red-200':q<=3?'border-orange-200':q<=10?'border-amber-200':'border-green-200';
 
               // 分組
               const grouped = {};
@@ -6302,7 +6318,87 @@ const App = () => {
                   ))}
                 </div>
 
-                {/* ===== 大陸：月度庫存明細 ===== */}
+                {/* ===== 庫存矩陣總覽 ===== */}
+                {(()=>{
+                  const loc = invLoc;
+                  const locInv = uniformInventory.filter(i=>i.location===loc);
+                  const totalQty = locInv.reduce((s,i)=>s+i.quantity, 0);
+                  const oosCount = locInv.filter(i=>i.quantity<=0).length;
+                  const lowCount = locInv.filter(i=>i.quantity>0&&i.quantity<=3).length;
+                  const typesWithStock = [...new Set(locInv.map(i=>i.item_type))];
+                  // 動態過濾有庫存資料的矩陣分組
+                  const activeGroups = matrixGroups.map(g=>{
+                    const activeTypes = g.types.filter(t=>typesWithStock.includes(t));
+                    if(!activeTypes.length) return null;
+                    const activeSizes = g.sizes.filter(sz=>activeTypes.some(t=>getInvQty(loc,t,sz)>0 || locInv.some(i=>i.item_type===t&&i.size===sz)));
+                    if(!activeSizes.length) return null;
+                    return {...g, types:activeTypes, sizes:activeSizes};
+                  }).filter(Boolean);
+
+                  return activeGroups.length > 0 ? <div className="space-y-4">
+                    {/* 摘要卡片 */}
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="bg-white rounded-2xl border shadow-sm p-4">
+                        <div className="text-xs font-bold text-slate-400 mb-1">總庫存</div>
+                        <div className="text-2xl font-black text-slate-800">{totalQty.toLocaleString()}<span className="text-sm font-bold text-slate-400 ml-1">件</span></div>
+                      </div>
+                      <div className="bg-white rounded-2xl border shadow-sm p-4">
+                        <div className="text-xs font-bold text-slate-400 mb-1">缺貨品項</div>
+                        <div className={'text-2xl font-black '+(oosCount>0?'text-red-600':'text-green-600')}>{oosCount}<span className="text-sm font-bold text-slate-400 ml-1">項</span></div>
+                      </div>
+                      <div className="bg-white rounded-2xl border shadow-sm p-4">
+                        <div className="text-xs font-bold text-slate-400 mb-1">低庫存警示</div>
+                        <div className={'text-2xl font-black '+(lowCount>0?'text-amber-600':'text-green-600')}>{lowCount}<span className="text-sm font-bold text-slate-400 ml-1">項</span></div>
+                      </div>
+                    </div>
+                    {/* 矩陣熱力圖 */}
+                    {activeGroups.map(g=>(
+                      <div key={g.label} className="bg-white rounded-3xl border shadow-sm overflow-hidden">
+                        <div className="px-5 py-2.5 bg-slate-50 border-b flex items-center justify-between">
+                          <span className="font-black text-sm text-slate-700">{g.label}</span>
+                          <span className="text-xs text-slate-400">{g.types.map(t=>itemTypeLabels[t]||t).join(' / ')}</span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm" style={{minWidth: g.sizes.length * 60 + 120 + 'px'}}>
+                            <thead>
+                              <tr>
+                                <th className="px-4 py-2.5 text-left text-xs font-black text-slate-500 bg-slate-50 sticky left-0 z-10" style={{minWidth:'120px'}}>品項</th>
+                                {g.sizes.map(sz=><th key={sz} className="px-1 py-2.5 text-center text-xs font-black text-slate-500 bg-slate-50" style={{minWidth:'52px'}}>{sz}</th>)}
+                                <th className="px-3 py-2.5 text-center text-xs font-black text-slate-500 bg-amber-50" style={{minWidth:'60px'}}>小計</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {g.types.map(t=>{
+                                const rowTotal = g.sizes.reduce((s,sz)=>s+getInvQty(loc,t,sz),0);
+                                return <tr key={t} className="border-t border-slate-100 hover:bg-slate-50/50">
+                                  <td className="px-4 py-2 text-xs font-bold text-slate-600 sticky left-0 bg-white z-10">{itemTypeLabels[t]||t}</td>
+                                  {g.sizes.map(sz=>{
+                                    const q = getInvQty(loc,t,sz);
+                                    const hasRecord = locInv.some(i=>i.item_type===t&&i.size===sz);
+                                    if(!hasRecord) return <td key={sz} className="px-1 py-2 text-center"><span className="text-slate-200 text-xs">-</span></td>;
+                                    return <td key={sz} className="px-1 py-1.5 text-center">
+                                      <div className={'inline-flex items-center justify-center min-w-[36px] px-1.5 py-1 rounded-lg text-xs font-black border '+heatColor(q)+' '+heatBorder(q)}>{q}</div>
+                                    </td>;
+                                  })}
+                                  <td className="px-3 py-2 text-center font-black text-sm text-slate-700 bg-amber-50/50">{rowTotal}</td>
+                                </tr>;
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ))}
+                    {/* 圖例 */}
+                    <div className="flex items-center gap-4 justify-end text-[11px] text-slate-400">
+                      <span className="flex items-center gap-1"><span className="inline-block w-4 h-4 rounded bg-red-100 border border-red-200"></span>缺貨(0)</span>
+                      <span className="flex items-center gap-1"><span className="inline-block w-4 h-4 rounded bg-orange-100 border border-orange-200"></span>極低(1-3)</span>
+                      <span className="flex items-center gap-1"><span className="inline-block w-4 h-4 rounded bg-amber-50 border border-amber-200"></span>偏低(4-10)</span>
+                      <span className="flex items-center gap-1"><span className="inline-block w-4 h-4 rounded bg-green-50 border border-green-200"></span>充足(11+)</span>
+                    </div>
+                  </div> : null;
+                })()}
+
+                {/* ===== 月度庫存明細 ===== */}
                 {true ? (<div className="space-y-4">
                   <div className="flex flex-wrap gap-3 items-center">
                     <select value={invDetailPeriod} onChange={e=>{setInvDetailPeriod(e.target.value);}} className="px-3 py-2 bg-white border rounded-xl text-sm font-bold outline-none">
@@ -6847,6 +6943,88 @@ const App = () => {
             {/* 據點總覽 (General Affairs) — 各據點庫存與發放狀況 */}
             {uniformAdminTab==='overview' && (
               <div className="space-y-4">
+                {/* 各據點庫存總量卡片 */}
+                {(()=>{
+                  const byLoc = {};
+                  const byLocType = {};
+                  const oosLoc = {};
+                  uniformInventory.forEach(inv=>{
+                    byLoc[inv.location] = (byLoc[inv.location]||0) + inv.quantity;
+                    const k = inv.location+'|'+inv.item_type;
+                    if(!byLocType[k]) byLocType[k]=0;
+                    byLocType[k]+=inv.quantity;
+                    if(inv.quantity<=0) oosLoc[inv.location]=(oosLoc[inv.location]||0)+1;
+                  });
+                  const locs = Object.keys(byLoc);
+                  const totalAll = Object.values(byLoc).reduce((s,v)=>s+v,0);
+                  const oosAll = Object.values(oosLoc).reduce((s,v)=>s+v,0);
+                  const typeLabels = {shirt_short:'襯衫短袖',shirt_long:'襯衫長袖',polo_short:'POLO短袖',polo_long:'POLO長袖',blazer:'外套',blazer_f:'女西裝外套',blazer_m:'男制服外套',jacket:'夾克'};
+                  const allTypes = [...new Set(uniformInventory.map(i=>i.item_type))].sort((a,b)=>(['shirt_short','shirt_long','polo_short','polo_long','blazer_f','blazer_m','blazer','jacket'].indexOf(a))-(['shirt_short','shirt_long','polo_short','polo_long','blazer_f','blazer_m','blazer','jacket'].indexOf(b)));
+                  const hc = (q)=>q<=0?'bg-red-100 text-red-600 border-red-200':q<=5?'bg-orange-100 text-orange-700 border-orange-200':q<=15?'bg-amber-50 text-amber-700 border-amber-200':'bg-green-50 text-green-700 border-green-200';
+                  return <>
+                    {/* 總量摘要 */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="bg-white rounded-2xl border shadow-sm p-4 col-span-1">
+                        <div className="text-xs font-bold text-slate-400 mb-1">全據點總庫存</div>
+                        <div className="text-2xl font-black text-slate-800">{totalAll.toLocaleString()}<span className="text-sm font-bold text-slate-400 ml-1">件</span></div>
+                      </div>
+                      <div className="bg-white rounded-2xl border shadow-sm p-4 col-span-1">
+                        <div className="text-xs font-bold text-slate-400 mb-1">缺貨品項</div>
+                        <div className={'text-2xl font-black '+(oosAll>0?'text-red-600':'text-green-600')}>{oosAll}<span className="text-sm font-bold text-slate-400 ml-1">項</span></div>
+                      </div>
+                      {locs.map(loc=>(
+                        <div key={loc} className="bg-white rounded-2xl border shadow-sm p-4">
+                          <div className="text-xs font-bold text-slate-400 mb-1">{loc}</div>
+                          <div className="flex items-baseline gap-2">
+                            <span className={'text-xl font-black '+(byLoc[loc]<=10?'text-red-600':byLoc[loc]<=50?'text-amber-600':'text-slate-800')}>{byLoc[loc].toLocaleString()}</span>
+                            <span className="text-xs text-slate-400">件</span>
+                            {(oosLoc[loc]||0)>0 && <span className="text-xs font-bold text-red-500">{oosLoc[loc]} 缺貨</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    {/* 跨據點品項矩陣 */}
+                    {locs.length>0 && allTypes.length>0 && <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
+                      <div className="px-5 py-2.5 bg-slate-50 border-b font-black text-sm text-slate-700">跨據點庫存矩陣</div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr>
+                              <th className="px-4 py-2.5 text-left text-xs font-black text-slate-500 bg-slate-50 sticky left-0 z-10" style={{minWidth:'100px'}}>據點</th>
+                              {allTypes.map(t=><th key={t} className="px-2 py-2.5 text-center text-xs font-black text-slate-500 bg-slate-50" style={{minWidth:'70px'}}>{typeLabels[t]||t}</th>)}
+                              <th className="px-3 py-2.5 text-center text-xs font-black text-slate-500 bg-amber-50" style={{minWidth:'60px'}}>合計</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {locs.map(loc=>(
+                              <tr key={loc} className="border-t border-slate-100 hover:bg-slate-50/50">
+                                <td className="px-4 py-2.5 text-sm font-black text-slate-700 sticky left-0 bg-white z-10">{loc}</td>
+                                {allTypes.map(t=>{
+                                  const q = byLocType[loc+'|'+t]||0;
+                                  const hasData = uniformInventory.some(i=>i.location===loc&&i.item_type===t);
+                                  return <td key={t} className="px-2 py-1.5 text-center">
+                                    {hasData ? <span className={'inline-flex items-center justify-center min-w-[40px] px-2 py-1 rounded-lg text-xs font-black border '+hc(q)}>{q}</span> : <span className="text-slate-200 text-xs">-</span>}
+                                  </td>;
+                                })}
+                                <td className="px-3 py-2.5 text-center font-black text-sm bg-amber-50/50">{byLoc[loc]}</td>
+                              </tr>
+                            ))}
+                            <tr className="bg-slate-900 text-white">
+                              <td className="px-4 py-2.5 font-black text-sm sticky left-0 z-10" style={{background:'inherit'}}>合計</td>
+                              {allTypes.map(t=>{
+                                const total = locs.reduce((s,loc)=>s+(byLocType[loc+'|'+t]||0),0);
+                                return <td key={t} className="px-2 py-2 text-center font-black text-sm">{total}</td>;
+                              })}
+                              <td className="px-3 py-2 text-center font-black text-sm bg-amber-500/20">{totalAll}</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>}
+                  </>;
+                })()}
+
+                {/* 各據點發放狀況 */}
                 <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
                   <div className="px-6 py-3 bg-slate-50 border-b font-black text-sm text-slate-700">各據點發放狀況</div>
                   <div className="divide-y">
@@ -6870,26 +7048,6 @@ const App = () => {
                           </div>
                         </div>
                       )) : <div className="py-12 text-center text-slate-300 text-sm">尚無資料</div>;
-                    })()}
-                  </div>
-                </div>
-                {/* 庫存概覽 */}
-                <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
-                  <div className="px-6 py-3 bg-slate-50 border-b font-black text-sm text-slate-700">各據點庫存概覽</div>
-                  <div className="divide-y">
-                    {(()=>{
-                      const byLoc = {};
-                      uniformInventory.forEach(inv=>{
-                        if(!byLoc[inv.location]) byLoc[inv.location]=0;
-                        byLoc[inv.location]+=inv.quantity;
-                      });
-                      const entries = Object.entries(byLoc);
-                      return entries.length > 0 ? entries.map(([loc, total])=>(
-                        <div key={loc} className="p-4 flex items-center justify-between">
-                          <span className="text-sm font-black text-slate-700">{loc}</span>
-                          <span className={'text-sm font-black '+(total<=10?'text-red-600':total<=30?'text-amber-600':'text-slate-700')}>{total} 件</span>
-                        </div>
-                      )) : <div className="py-12 text-center text-slate-300 text-sm">尚未建立庫存資料</div>;
                     })()}
                   </div>
                 </div>
