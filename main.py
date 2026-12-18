@@ -3803,6 +3803,60 @@ def update_uniform_application(app_id: int, data: UniformApplicationUpdate, db: 
 
 # --- Inventory ---
 
+@app.get("/api/uniform/apply-stock")
+def get_apply_stock(location: str, uniform_type: str, db: Session = Depends(get_db)):
+    """申請頁即時庫存查詢 — 回傳該據點各尺寸可用庫存（已扣除未出貨的凍結量）"""
+    type_prefix = 'shirt' if uniform_type == 'A_shirt' else 'polo'
+    outerwear = 'blazer' if uniform_type == 'A_shirt' else 'jacket'
+    item_types = [f"{type_prefix}_long", f"{type_prefix}_short", outerwear]
+
+    # 1) 查該據點 + 嘉義總部 的庫存
+    locs = [location]
+    if location != '嘉義總部':
+        locs.append('嘉義總部')
+    inv_rows = db.query(UniformInventory).filter(
+        UniformInventory.location.in_(locs),
+        UniformInventory.item_type.in_(item_types),
+    ).all()
+
+    # 彙總庫存（同品項同尺寸跨據點加總）
+    stock = {}
+    for r in inv_rows:
+        key = (r.item_type, r.size)
+        stock[key] = stock.get(key, 0) + r.quantity
+
+    # 2) 計算未出貨申請的凍結量（pending / picking / confirming）
+    frozen_apps = db.query(UniformApplication).filter(
+        UniformApplication.location == location,
+        UniformApplication.status.in_(['pending', 'picking', 'confirming']),
+    ).all()
+    reserved = {}
+    for a in frozen_apps:
+        tp = 'shirt' if a.uniform_type == 'A_shirt' else 'polo'
+        ow = 'blazer' if a.uniform_type == 'A_shirt' else 'jacket'
+        sz = a.selected_size
+        if a.long_sleeve_qty:
+            k = (f"{tp}_long", sz)
+            reserved[k] = reserved.get(k, 0) + a.long_sleeve_qty
+        if a.short_sleeve_qty:
+            k = (f"{tp}_short", sz)
+            reserved[k] = reserved.get(k, 0) + a.short_sleeve_qty
+        if a.outerwear_qty:
+            k = (ow, sz)
+            reserved[k] = reserved.get(k, 0) + a.outerwear_qty
+
+    # 3) 組合結果：available = stock - reserved
+    all_keys = set(stock.keys()) | set(reserved.keys())
+    result = []
+    for item_type, size in all_keys:
+        if item_type not in item_types:
+            continue
+        s = stock.get((item_type, size), 0)
+        r = reserved.get((item_type, size), 0)
+        result.append({"item_type": item_type, "size": size, "stock": s, "reserved": r, "available": max(0, s - r)})
+    return result
+
+
 @app.get("/api/uniform/inventory", response_model=list[UniformInventoryOut])
 def get_uniform_inventory(location: str | None = None, include_hq: bool = False, db: Session = Depends(get_db)):
     q = db.query(UniformInventory)

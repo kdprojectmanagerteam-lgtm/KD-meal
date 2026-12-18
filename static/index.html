@@ -107,6 +107,7 @@ const api = {
   receiveUniform: (id) => request('/uniform/applications/' + id + '/receive', { method: 'PUT' }),
   getUniformSizes: () => request('/uniform/sizes'),
   getUniformGarmentSizes: () => request('/uniform/garment-sizes'),
+  getApplyStock: (location, uniformType) => request('/uniform/apply-stock?location='+encodeURIComponent(location)+'&uniform_type='+encodeURIComponent(uniformType)),
   getUniformInventory: (p={}) => { const qs=new URLSearchParams(Object.entries(p).filter(([,v])=>v!=null&&v!=='')).toString(); return request('/uniform/inventory'+(qs?'?'+qs:'')); },
   adjustInventory: (id, qty, reason, operator) => request('/uniform/inventory/'+id+'/adjust?change_qty='+qty+'&reason='+encodeURIComponent(reason)+'&operator='+encodeURIComponent(operator), { method: 'POST' }),
   createInventory: (loc, type, size, qty) => request('/uniform/inventory?location='+encodeURIComponent(loc)+'&item_type='+type+'&size='+size+'&quantity='+qty, { method: 'POST' }),
@@ -174,6 +175,7 @@ const App = () => {
   const [uniformSizes, setUniformSizes] = useState([]);
   const [uniformGarmentSizes, setUniformGarmentSizes] = useState([]);
   const [uniformSubmitting, setUniformSubmitting] = useState(false);
+  const [applyStock, setApplyStock] = useState([]);
   const [uniformAdminTab, setUniformAdminTab] = useState('applications');
   const [uniformAllApps, setUniformAllApps] = useState([]);
   const [uniformInventory, setUniformInventory] = useState([]);
@@ -5487,6 +5489,16 @@ const App = () => {
         const locations = ['嘉義總部','新北A3','新竹','台中','台南','高雄','大陸'];
         const uf = uniformForm;
         const setUf = (k,v) => setUniformForm(prev=>({...prev,[k]:v}));
+        const fetchStock = (loc, uType) => { if(loc&&uType) api.getApplyStock(loc, uType).then(setApplyStock).catch(()=>setApplyStock([])); };
+        const getStock = (itemType, size) => { const r = applyStock.find(s=>s.item_type===itemType&&s.size===size); return r ? r.available : null; };
+        const getSizeStock = (sizeCode) => {
+          const tp = uf.uniformType==='A_shirt'?'shirt':'polo';
+          const longAvail = getStock(tp+'_long', sizeCode);
+          const shortAvail = getStock(tp+'_short', sizeCode);
+          const totalAvail = (longAvail||0)+(shortAvail||0);
+          const hasData = applyStock.length > 0;
+          return { longAvail, shortAvail, totalAvail, hasData };
+        };
         const curGarmentType = uf.uniformType === 'B_polo' ? 'polo' : 'shirt';
         const genderSizes = uniformSizes.filter(s => s.gender === (curGarmentType==='polo'?'male':uf.gender) && s.garment_type === curGarmentType);
         const outerwearSizeLabels = uf.uniformType === 'B_polo'
@@ -5550,6 +5562,20 @@ const App = () => {
           if (uniformSubmitting) return;
           const total = uf.longSleeveQty + uf.shortSleeveQty;
           if (total < 12 && !confirm('您目前只申請了 '+total+' 件，確認是否不需要領滿額度？\nYou are applying for only '+total+' items. Confirm you do not need the full allocation?')) return;
+          // 庫存不足警告
+          if (applyStock.length > 0) {
+            const tp = uf.uniformType==='A_shirt'?'shirt':'polo';
+            const owType = uf.uniformType==='A_shirt'?'blazer':'jacket';
+            const warnings = [];
+            const la = getStock(tp+'_long', uf.selectedSize)||0;
+            const sa = getStock(tp+'_short', uf.selectedSize)||0;
+            const oa = getStock(owType, uf.outerwearSize)||0;
+            if (uf.longSleeveQty > la) warnings.push('長袖需 '+uf.longSleeveQty+' 件，庫存僅 '+la+' 件');
+            if (uf.shortSleeveQty > sa) warnings.push('短袖需 '+uf.shortSleeveQty+' 件，庫存僅 '+sa+' 件');
+            const owQty = uf.uniformType==='A_shirt'?1:2;
+            if (owQty > oa) warnings.push('外套需 '+owQty+' 件，庫存僅 '+oa+' 件');
+            if (warnings.length > 0 && !confirm('⚠ 以下品項庫存不足：\n'+warnings.join('\n')+'\n\n仍要送出申請嗎？（申請後可能需要較長等待時間）')) return;
+          }
           setUniformSubmitting(true);
           try {
             const isA = uf.uniformType === 'A_shirt';
@@ -5639,7 +5665,7 @@ const App = () => {
                   <div className="space-y-1"><label className="text-sm font-black text-slate-400">姓名 Name</label><div className="p-3 bg-slate-100 rounded-xl text-sm font-bold text-slate-700">{empInfo.name}</div></div>
                 </div>
                 <div className="space-y-1"><label className="text-sm font-black text-slate-700">據點 Location<span className="text-red-500">*</span></label>
-                  <select value={uf.location} onChange={e=>setUf('location',e.target.value)} className="w-full p-3 bg-slate-50 rounded-xl text-sm font-bold border-none outline-none">
+                  <select value={uf.location} onChange={e=>{setUf('location',e.target.value);if(uf.uniformType)fetchStock(e.target.value,uf.uniformType);}} className="w-full p-3 bg-slate-50 rounded-xl text-sm font-bold border-none outline-none">
                     <option value="">請選擇據點</option>
                     {locations.map(l=><option key={l} value={l}>{l}</option>)}
                   </select>
@@ -5664,13 +5690,13 @@ const App = () => {
               <div className="bg-white rounded-3xl border shadow-sm p-6 space-y-4">
                 <h3 className="font-black text-lg text-slate-700">② 選擇套裝 Choose Uniform Set<span className="text-red-500">*</span></h3>
                 <div className={'grid gap-3 '+(uf.gender==='female'?'grid-cols-1':'grid-cols-2')}>
-                  <button onClick={()=>{const gt='shirt';const rec=(uf.height&&uf.weight)?getRecommendedSize(uf.gender,parseFloat(uf.height),parseFloat(uf.weight),gt):null;setUniformForm(p=>({...p,uniformType:'A_shirt',selectedSize:rec?rec.code:'',recommendedSize:rec?rec.code+'('+rec.label+')':'',outerwearSize:'',longSleeveQty:0,shortSleeveQty:0}));}} className={'p-5 rounded-2xl border-2 text-left transition-all '+(uf.uniformType==='A_shirt'?'border-blue-600 bg-blue-50':'border-slate-200 hover:border-slate-300')}>
+                  <button onClick={()=>{const gt='shirt';const rec=(uf.height&&uf.weight)?getRecommendedSize(uf.gender,parseFloat(uf.height),parseFloat(uf.weight),gt):null;setUniformForm(p=>({...p,uniformType:'A_shirt',selectedSize:rec?rec.code:'',recommendedSize:rec?rec.code+'('+rec.label+')':'',outerwearSize:'',longSleeveQty:0,shortSleeveQty:0}));fetchStock(uf.location,'A_shirt');}} className={'p-5 rounded-2xl border-2 text-left transition-all '+(uf.uniformType==='A_shirt'?'border-blue-600 bg-blue-50':'border-slate-200 hover:border-slate-300')}>
                     <div className="font-black text-slate-700">A 一般職員</div>
                     <div className="font-black text-slate-700 text-xs">General Staff</div>
                     <div className="text-sm text-slate-500 mt-2">襯衫 Shirt × 12</div>
                     <div className="text-sm text-slate-500">{uf.gender==='female'?'西裝外套 Suit Jacket × 1':'制服外套 Uniform Jacket × 1'}</div>
                   </button>
-                  {uf.gender==='male' && <button onClick={()=>{const gt='polo';const rec=(uf.height&&uf.weight)?getRecommendedSize(uf.gender,parseFloat(uf.height),parseFloat(uf.weight),gt):null;setUniformForm(p=>({...p,uniformType:'B_polo',selectedSize:rec?rec.code:'',recommendedSize:rec?rec.code+'('+rec.label+')':'',outerwearSize:'',longSleeveQty:0,shortSleeveQty:0}));}} className={'p-5 rounded-2xl border-2 text-left transition-all '+(uf.uniformType==='B_polo'?'border-blue-600 bg-blue-50':'border-slate-200 hover:border-slate-300')}>
+                  {uf.gender==='male' && <button onClick={()=>{const gt='polo';const rec=(uf.height&&uf.weight)?getRecommendedSize(uf.gender,parseFloat(uf.height),parseFloat(uf.weight),gt):null;setUniformForm(p=>({...p,uniformType:'B_polo',selectedSize:rec?rec.code:'',recommendedSize:rec?rec.code+'('+rec.label+')':'',outerwearSize:'',longSleeveQty:0,shortSleeveQty:0}));fetchStock(uf.location,'B_polo');}} className={'p-5 rounded-2xl border-2 text-left transition-all '+(uf.uniformType==='B_polo'?'border-blue-600 bg-blue-50':'border-slate-200 hover:border-slate-300')}>
                     <div className="font-black text-slate-700">B 司機/工務/廚師</div>
                     <div className="font-black text-slate-700 text-xs">Driver/Maintenance/Chef</div>
                     <div className="text-sm text-slate-500 mt-2">POLO衫 × 12</div>
@@ -5726,24 +5752,44 @@ const App = () => {
                     const isRec = s.size_code===recCode;
                     const isSel = s.size_code===uf.selectedSize;
                     const shortG = uniformGarmentSizes.find(g=>g.gender===garmentGender&&g.garment_type===(uf.uniformType==='A_shirt'?'shirt_short':'polo')&&g.size_code===s.size_code);
+                    const sk = getSizeStock(s.size_code);
+                    const outOfStock = sk.hasData && sk.totalAvail <= 0;
                     return (
-                      <button key={s.size_code} onClick={()=>setUf('selectedSize',s.size_code)} className={'relative p-3 rounded-xl border-2 text-left transition-all '+(isSel?'border-blue-600 bg-blue-50 shadow':'border-slate-200 hover:border-slate-300')}>
+                      <button key={s.size_code} onClick={()=>setUf('selectedSize',s.size_code)} className={'relative p-3 rounded-xl border-2 text-left transition-all '+(outOfStock?'border-red-300 bg-red-50/50 opacity-75':isSel?'border-blue-600 bg-blue-50 shadow':'border-slate-200 hover:border-slate-300')}>
                         {isRec && <span className="absolute -top-2 -right-2 px-1.5 py-0.5 bg-blue-600 text-white text-[10px] font-black rounded-full">推薦</span>}
                         <div className="flex items-baseline gap-1.5">
-                          <span className={'text-lg font-black '+(isSel?'text-blue-600':'text-slate-700')}>{s.size_code}</span>
+                          <span className={'text-lg font-black '+(outOfStock?'text-red-400':isSel?'text-blue-600':'text-slate-700')}>{s.size_code}</span>
                           <span className="text-xs text-slate-400">({s.size_label})</span>
                         </div>
                         <div className="text-[11px] text-slate-400 mt-1">{s.min_height}-{s.max_height>=999?'':s.max_height}cm · {s.min_weight}-{s.max_weight>=999?'':s.max_weight}kg</div>
                         {shortG && <div className="text-[11px] text-slate-400">肩{shortG.shoulder_width} 胸{shortG.chest_width}</div>}
+                        {sk.hasData && <div className={'text-[11px] font-bold mt-1 '+(outOfStock?'text-red-500':sk.totalAvail<=5?'text-amber-500':'text-green-600')}>
+                          {outOfStock?'暫無庫存':'庫存 '+sk.totalAvail+' 件'}{sk.totalAvail>0&&sk.totalAvail<=5?' ⚠ 庫存偏低':''}
+                        </div>}
                       </button>
                     );
                   })}
                 </div>
                 {uf.selectedSize && uf.recommendedSize && !uf.recommendedSize.startsWith(uf.selectedSize+'(') && <p className="text-amber-600 text-sm font-bold">⚠ 您選擇的尺寸與系統推薦不同</p>}
-                {uf.selectedSize && <div className="p-4 bg-slate-50 rounded-xl space-y-3">
+                {uf.selectedSize && (()=>{
+                  const selSk = getSizeStock(uf.selectedSize);
+                  if(!selSk.hasData) return null;
+                  if(selSk.totalAvail > 0) return null;
+                  const alternatives = genderSizes.filter(s=>s.size_code!==uf.selectedSize&&getSizeStock(s.size_code).totalAvail>0).map(s=>s.size_code);
+                  return <div className="p-3 bg-red-50 border border-red-200 rounded-xl space-y-1">
+                    <p className="text-red-600 text-sm font-bold">⚠ 此尺寸目前暫無庫存，申請後可能需要較長等待時間</p>
+                    {alternatives.length>0 && <p className="text-sm text-slate-600">有庫存的尺寸：<span className="font-bold text-green-700">{alternatives.join('、')}</span>，是否考慮調整？</p>}
+                  </div>;
+                })()}
+                {uf.selectedSize && (()=>{
+                  const tp = uf.uniformType==='A_shirt'?'shirt':'polo';
+                  const longAvail = getStock(tp+'_long', uf.selectedSize);
+                  const shortAvail = getStock(tp+'_short', uf.selectedSize);
+                  const hasStockData = applyStock.length > 0;
+                  return <div className="p-4 bg-slate-50 rounded-xl space-y-3">
                   <p className="text-sm font-black text-slate-700">已選 {uf.selectedSize}({genderSizes.find(s=>s.size_code===uf.selectedSize)?.size_label})</p>
                   <div className="flex items-center justify-between">
-                    <span className="text-sm text-slate-600">長袖 Long Sleeve</span>
+                    <div><span className="text-sm text-slate-600">長袖 Long Sleeve</span>{hasStockData && <span className={'text-xs ml-2 '+((longAvail||0)<=0?'text-red-500 font-bold':(longAvail||0)<=5?'text-amber-500':'text-green-600')}>（庫存 {longAvail||0}）</span>}</div>
                     <div className="flex items-center gap-3">
                       <button onClick={()=>{if(uf.longSleeveQty>0)setUf('longSleeveQty',uf.longSleeveQty-1);}} className="w-8 h-8 rounded-lg bg-slate-200 text-slate-500 font-black flex items-center justify-center text-lg">−</button>
                       <span className="w-8 text-center text-lg font-black">{uf.longSleeveQty}</span>
@@ -5751,8 +5797,9 @@ const App = () => {
                       <span className="text-sm text-slate-400">件</span>
                     </div>
                   </div>
+                  {hasStockData && uf.longSleeveQty>(longAvail||0) && <p className="text-xs text-red-500 font-bold -mt-1">⚠ 長袖申請數量超過可用庫存</p>}
                   <div className="flex items-center justify-between">
-                    <span className="text-sm text-slate-600">短袖 Short Sleeve</span>
+                    <div><span className="text-sm text-slate-600">短袖 Short Sleeve</span>{hasStockData && <span className={'text-xs ml-2 '+((shortAvail||0)<=0?'text-red-500 font-bold':(shortAvail||0)<=5?'text-amber-500':'text-green-600')}>（庫存 {shortAvail||0}）</span>}</div>
                     <div className="flex items-center gap-3">
                       <button onClick={()=>{if(uf.shortSleeveQty>0)setUf('shortSleeveQty',uf.shortSleeveQty-1);}} className="w-8 h-8 rounded-lg bg-slate-200 text-slate-500 font-black flex items-center justify-center text-lg">−</button>
                       <span className="w-8 text-center text-lg font-black">{uf.shortSleeveQty}</span>
@@ -5760,8 +5807,9 @@ const App = () => {
                       <span className="text-sm text-slate-400">件</span>
                     </div>
                   </div>
+                  {hasStockData && uf.shortSleeveQty>(shortAvail||0) && <p className="text-xs text-red-500 font-bold -mt-1">⚠ 短袖申請數量超過可用庫存</p>}
                   <p className={'text-sm font-bold px-3 py-2 rounded-lg '+((uf.longSleeveQty+uf.shortSleeveQty)===12?'text-green-600 bg-green-50':(uf.longSleeveQty+uf.shortSleeveQty)>12?'text-red-600 bg-red-50':'text-amber-600 bg-amber-50')}>共 {uf.longSleeveQty+uf.shortSleeveQty} 件{(uf.longSleeveQty+uf.shortSleeveQty)===12?'，已領滿額度':(uf.longSleeveQty+uf.shortSleeveQty)>12?'，超過 12 件額度':'（額度 12 件）'}</p>
-                </div>}
+                </div>;})()}
                 <details className="text-sm bg-slate-50 rounded-xl p-4">
                   <summary className="font-black text-slate-700 cursor-pointer">{uf.uniformType==='A_shirt'?'襯衫':'POLO衫'}尺寸對照表 Size Chart（成衣尺寸，公分 cm）</summary>
                   <div className="mt-3 space-y-4">
@@ -5780,8 +5828,11 @@ const App = () => {
                 <h3 className="font-black text-lg text-slate-700">④ {outerwearLabel}<span className="text-red-500">*</span></h3>
                 <p className="text-xs text-slate-400">{outerwearQty} 件，不計入 12 件額度</p>
                 <div className="flex gap-2 flex-wrap">
-                  {outerwearSizeLabels.map(s=><button key={s} onClick={()=>setUf('outerwearSize',s)} className={'px-5 py-3 rounded-xl text-sm font-black border-2 transition-all '+(uf.outerwearSize===s?'border-blue-600 bg-blue-50 text-blue-600 shadow':'border-slate-200 text-slate-400 hover:border-slate-300')}>{s}</button>)}
+                  {outerwearSizeLabels.map(s=>{const owType=uf.uniformType==='A_shirt'?'blazer':'jacket';const owAvail=getStock(owType,s);const owOos=applyStock.length>0&&(owAvail||0)<=0;return <button key={s} onClick={()=>setUf('outerwearSize',s)} className={'px-5 py-3 rounded-xl text-sm font-black border-2 transition-all '+(uf.outerwearSize===s?'border-blue-600 bg-blue-50 text-blue-600 shadow':owOos?'border-red-200 bg-red-50/50 text-red-400':'border-slate-200 text-slate-400 hover:border-slate-300')}>
+                    <div>{s}</div>{applyStock.length>0&&<div className={'text-[10px] mt-0.5 '+(owOos?'text-red-500 font-bold':(owAvail||0)<=3?'text-amber-500':'text-green-600')}>{owOos?'無庫存':'庫存'+owAvail}</div>}
+                  </button>;})}
                 </div>
+                {uf.outerwearSize && applyStock.length>0 && (()=>{const owType=uf.uniformType==='A_shirt'?'blazer':'jacket';const owAvail=getStock(owType,uf.outerwearSize)||0;const owQty=uf.uniformType==='A_shirt'?1:2;if(owAvail>=owQty)return null;return <p className="text-xs text-red-500 font-bold">⚠ 外套 {uf.outerwearSize} 庫存不足（需 {owQty}，可用 {owAvail}）</p>;})()}
                 <details className="text-sm bg-slate-50 rounded-xl p-4">
                   <summary className="font-black text-slate-700 cursor-pointer">{garmentLabels[garmentTypes[garmentTypes.length-1]]}尺寸對照表 Size Chart</summary>
                   <div className="mt-3">
