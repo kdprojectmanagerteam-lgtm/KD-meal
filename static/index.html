@@ -180,6 +180,8 @@ const App = () => {
   const [stockList, setStockList] = useState([]);
   const [stockListLoading, setStockListLoading] = useState(false);
   const [invViewMode, setInvViewMode] = useState('stocklist');
+  const [slFilter, setSlFilter] = useState('');
+  const [slCond, setSlCond] = useState('');
   const [uniformAdminTab, setUniformAdminTab] = useState('applications');
   const [uniformAllApps, setUniformAllApps] = useState([]);
   const [uniformInventory, setUniformInventory] = useState([]);
@@ -6407,10 +6409,6 @@ const App = () => {
                 {/* ===== 庫存清單（Excel 格式） ===== */}
                 {invViewMode==='stocklist' && (()=>{
                   const loadList = ()=>{setStockListLoading(true);api.getStockList(invLoc).then(setStockList).catch(()=>{}).finally(()=>setStockListLoading(false));};
-                  if(stockList.length===0 && !stockListLoading) loadList();
-                  // 搜尋 & 篩選
-                  const [slFilter, setSlFilter] = React.useState('');
-                  const [slCond, setSlCond] = React.useState('');
                   const filtered = stockList.filter(r=>{
                     if(slCond && r.condition !== slCond) return false;
                     if(slFilter && !r.item_name.includes(slFilter) && !r.product_name.includes(slFilter) && !r.size.includes(slFilter)) return false;
